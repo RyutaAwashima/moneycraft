@@ -421,7 +421,7 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
   slabs, windows/glass and colored blocks. Each category recalls its last
   confirmed block. `7`–`9` are currently unassigned, rather than material shortcuts.
 - The new sand, gravel, stone brick, cobblestone, dark planks and white tile
-  have generated textures. The local terrain and material changes use protocol
+  have generated textures. The terrain and material changes use protocol
   v14; clients and the room Worker must be updated together. Existing world saves remain readable
   by the updated version, but older clients cannot read worlds containing them.
 - Press `R` to open the current category's block picker. Use the wheel or
@@ -666,9 +666,9 @@ The published client currently connects to
 Cloudflare Durable Objects for room state; local Durable Object storage is for
 development only. The client and Worker are deployed separately.
 
-The locally implemented 128-square terrain and new building materials use
-protocol **v14** and are not deployed. The Worker and client must be updated
-together; earlier clients cannot join until reloaded with the matching version.
+The 128-square terrain and new building materials use protocol **v14** and
+were published on 2026-12-06. Earlier clients cannot join until reloaded with
+the matching client.
 
 The 2026-11-04 third-person and animation-sharing release uses protocol **v12**.
 It replaces the earlier v11 avatar-sharing release. The v12 Worker is deployed
