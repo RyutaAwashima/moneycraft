@@ -277,7 +277,7 @@ function createGame({
     return true;
   };
   const selectBlock = (id) => {
-    const categories = [[1, 2, 3, 4, 5], [6, 7, 8], [17], [16], [9], [10, 11, 12, 13, 14, 15]];
+    const categories = [[1, 2, 3, 4, 5, 18, 19], [6, 7, 8, 20, 21, 22, 23], [17], [16], [9], [10, 11, 12, 13, 14, 15]];
     input(window, "keydown", { code: `Digit${categories.findIndex((ids) => ids.includes(id)) + 1}` });
     input(window, "keydown", { code: "KeyR" });
     input(elements.get("#block-options").children[id - 1], "click");
@@ -1127,8 +1127,8 @@ test("main hand renders all materials with shared shapes, cropped UVs and glass 
     assert.equal(area, block.id === 16 ? 4 : block.id === 17 ? 5.5 : 6);
     for (let index = 0; index < draw.uvs.length; index += 2) {
       const tile = Math.floor(draw.uvs[index] * 512 / 16);
-      assert.ok(block.id === 1 ? [0, 1, 17].includes(tile)
-        : block.id === 4 ? [3, 18].includes(tile) : tile === block.id - 1);
+      assert.ok(block.id === 1 ? [0, 1, game.worldApi.blocks.length].includes(tile)
+        : block.id === 4 ? [3, game.worldApi.blocks.length + 1].includes(tile) : tile === block.id - 1);
       assert.ok(draw.uvs[index + 1] >= 0 && draw.uvs[index + 1] <= 1);
     }
   }
@@ -1190,7 +1190,7 @@ test("main hand follows confirmed selection only and restores saved category sel
 });
 
 test("eyedropper selects every material, recalls its category and never sends block edits", () => {
-  for (let block = 1; block <= 17; block += 1) {
+  for (let block = 1; block <= 23; block += 1) {
     const game = createGame({ recordRendering: true });
     const index = (2 * game.roomWorld.depth + 18) * game.roomWorld.width + 20;
     game.roomWorld.blocks[index] = block;
@@ -1439,10 +1439,10 @@ test("sprint ignores late taps and autorepeat and clears with input cancellation
   }
 });
 
-test("six remembered categories expose seventeen materials and only edited chunks are uploaded", () => {
+test("six remembered categories expose all materials and only edited chunks are uploaded", () => {
   const game = createGame();
   assert.equal(game.elements.get("#hotbar").children.length, 6);
-  assert.equal(game.elements.get("#block-options").children.length, 17);
+  assert.equal(game.elements.get("#block-options").children.length, game.worldApi.blocks.length);
   assert.equal(game.elements.get("#selected-block-name").textContent, "草ブロック");
   game.selectBlock(7);
   assert.equal(game.elements.get("#selected-block-name").textContent, "レンガブロック");
@@ -1461,13 +1461,26 @@ test("six remembered categories expose seventeen materials and only edited chunk
   assert.deepEqual(game.errors, []);
 });
 
+test("intro material button opens the picker at the currently selected material", () => {
+  const game = createGame();
+  game.selectBlock(7);
+  const button = game.elements.get("#choose-block-intro");
+  input(button, "click");
+  assert.equal(game.elements.get("#block-picker").hidden, false);
+  assert.equal(button.attributes.get("aria-expanded"), "true");
+  assert.equal(game.document.activeElement, game.elements.get("#block-options").children[6]);
+  input(game.elements.get("#block-options").children[7], "click");
+  assert.equal(game.elements.get("#selected-block-name").textContent, "白い壁ブロック");
+  assert.equal(button.attributes.get("aria-expanded"), "false");
+});
+
 test("colored walls retain textured previews and correct atlas UVs under the color category", () => {
   const game = createGame({ recordUvs: true });
   const atlas = game.textureUploads[0];
   assert.equal(atlas.width, 512);
   assert.equal(atlas.height, 16);
-  assert.equal(game.texturePixels.length, 19 * 16 * 16);
-  assert.equal(game.previews.length, 18);
+  assert.equal(game.texturePixels.length, (game.worldApi.blocks.length + 2) * 16 * 16);
+  assert.equal(game.previews.length, game.worldApi.blocks.length + 1);
   for (let tile = 0; tile < 16; tile += 1) {
     assert.equal(game.previews[tile][0], atlas);
     assert.equal(game.previews[tile][1], tile * 16);
@@ -1501,6 +1514,21 @@ test("colored walls retain textured previews and correct atlas UVs under the col
   assert.equal(game.elements.get("#selected-block-name").textContent, "草ブロック");
 });
 
+test("new natural and building materials have selectable, patterned textures", () => {
+  const game = createGame();
+  for (const [id, name] of [
+    [18, "砂ブロック"], [19, "砂利ブロック"], [20, "石レンガ"],
+    [21, "丸石ブロック"], [22, "濃い木の板材"], [23, "白いタイル"],
+  ]) {
+    game.selectBlock(id);
+    assert.equal(game.elements.get("#selected-block-name").textContent, name);
+    const tileColors = new Set(game.texturePixels
+      .filter(({ x }) => Math.floor(x / 16) === id - 1).map(({ color }) => color));
+    assert.ok(tileColors.size > 2, name);
+    assert.equal(game.elements.get("#block-options").children[id - 1].attributes.get("aria-label"), name);
+  }
+});
+
 test("category numbers remember each confirmed block and unused numbers do not select materials", () => {
   const game = createGame();
   const hotbar = game.elements.get("#hotbar");
@@ -1508,7 +1536,7 @@ test("category numbers remember each confirmed block and unused numbers do not s
     ["自然・地形", "基本建材", "階段", "ハーフ", "窓・ガラス", "色付き"]);
   const allOptions = game.elements.get("#block-options").children;
   for (const [digit, name, ids] of [
-    [1, "草ブロック", [1, 2, 3, 4, 5]], [2, "板材ブロック", [6, 7, 8]],
+    [1, "草ブロック", [1, 2, 3, 4, 5, 18, 19]], [2, "板材ブロック", [6, 7, 8, 20, 21, 22, 23]],
     [3, "板材の階段", [17]], [4, "板材ハーフブロック", [16]],
     [5, "窓ブロック", [9]], [6, "赤い壁ブロック", [10, 11, 12, 13, 14, 15]],
   ]) {
@@ -1538,9 +1566,9 @@ test("R selection previews, wraps and cancels without changing the held block or
   input(game.window, "keydown", { code: "KeyR", repeat: true });
   assert.equal(panel.hidden, false);
   input(game.window, "keydown", { code: "ArrowUp" });
-  assert.match(game.elements.get("#block-candidate").textContent, /葉っぱ.*5 \/ 5/);
+  assert.match(game.elements.get("#block-candidate").textContent, /砂利.*7 \/ 7/);
   assert.equal(name.textContent, "草ブロック");
-  assert.equal(game.document.activeElement, game.elements.get("#block-options").children[4]);
+  assert.equal(game.document.activeElement, game.elements.get("#block-options").children[18]);
   input(game.window, "keydown", { code: "Escape" });
   assert.equal(panel.hidden, true);
   assert.equal(name.textContent, "草ブロック");
@@ -1566,18 +1594,57 @@ test("wheel switches categories normally and candidates while open without doubl
   input(canvas, "wheel", { deltaY: 100 });
   assert.equal(game.elements.get("#selected-block-name").textContent, "板材ブロック");
   input(game.window, "keydown", { code: "KeyR" });
-  game.advance(100);
-  input(game.elements.get(".game-footer"), "wheel", { deltaY: 1 });
+  game.advance(140);
+  input(game.elements.get(".game-footer"), "wheel", { deltaY: 40 });
   assert.match(game.elements.get("#block-candidate").textContent, /レンガ/);
   assert.equal(game.elements.get("#selected-block-name").textContent, "板材ブロック");
   input(game.elements.get("#confirm-block-picker"), "click");
   assert.equal(game.elements.get("#selected-block-name").textContent, "レンガブロック");
-  game.advance(100);
+  game.advance(140);
   input(canvas, "wheel", { deltaY: -120, deltaMode: 1 });
   assert.equal(game.elements.get("#selected-block-name").textContent, "草ブロック");
-  game.advance(100);
+  game.advance(140);
   input(canvas, "wheel", { deltaY: -120 });
   assert.equal(game.elements.get("#selected-block-name").textContent, "赤い壁ブロック");
+});
+
+test("wheel ignores small movements until they accumulate and resets on reversal, idle or picker change", () => {
+  const game = createGame();
+  const footer = game.elements.get(".game-footer");
+  const selected = game.elements.get("#selected-block-name");
+  input(footer, "wheel", { deltaY: 15 });
+  input(footer, "wheel", { deltaY: 15 });
+  assert.equal(selected.textContent, "草ブロック");
+  input(footer, "wheel", { deltaY: -15 });
+  input(footer, "wheel", { deltaY: -24 });
+  assert.equal(selected.textContent, "草ブロック");
+  input(footer, "wheel", { deltaY: -1 });
+  assert.equal(selected.textContent, "赤い壁ブロック");
+  game.advance(140);
+  input(footer, "wheel", { deltaY: 39 });
+  game.advance(301);
+  input(footer, "wheel", { deltaY: 1 });
+  assert.equal(selected.textContent, "赤い壁ブロック");
+  input(game.window, "keydown", { code: "KeyR" });
+  input(footer, "wheel", { deltaY: 39 });
+  assert.match(game.elements.get("#block-candidate").textContent, /赤い壁/);
+  input(footer, "wheel", { deltaY: 1 });
+  assert.match(game.elements.get("#block-candidate").textContent, /青い壁/);
+  input(footer, "wheel", { deltaY: 100 });
+  assert.match(game.elements.get("#block-candidate").textContent, /青い壁/);
+  game.advance(140);
+  input(footer, "wheel", { deltaY: 1, deltaMode: 1 });
+  assert.match(game.elements.get("#block-candidate").textContent, /黄色い壁/);
+});
+
+test("wheel can change a candidate immediately after opening the picker", () => {
+  const game = createGame();
+  const footer = game.elements.get(".game-footer");
+  input(footer, "wheel", { deltaY: 100 });
+  assert.equal(game.elements.get("#selected-block-name").textContent, "板材ブロック");
+  input(game.window, "keydown", { code: "KeyR" });
+  input(footer, "wheel", { deltaY: 1, deltaMode: 2 });
+  assert.match(game.elements.get("#block-candidate").textContent, /レンガ/);
 });
 
 test("category re-tap opens touch-friendly selection and explicit buttons confirm or cancel", () => {
@@ -1709,7 +1776,7 @@ test("horizontal logs render their end-grain textures on the oriented axis", () 
   assert.ok(meshUvs);
   const faceTiles = Array.from({ length: 6 }, (_, face) =>
     Math.floor(meshUvs[face * 12] * game.textureUploads[0].width / 16));
-  assert.deepEqual(faceTiles, [18, 18, 3, 3, 3, 3]);
+  assert.deepEqual(faceTiles, [game.worldApi.blocks.length + 1, game.worldApi.blocks.length + 1, 3, 3, 3, 3]);
 });
 
 test("slab meshes are half-height, crop side textures and show half-height hotbar previews", () => {
@@ -1871,8 +1938,8 @@ test("stair meshes contain only union surfaces, crop plank UVs and show a steppe
     for (let index = 0; index < uv.length; index += 2) {
       assert.ok(uv[index] >= (16 * 16 + 0.5) / 512 && uv[index] <= (16 * 16 + 15.5) / 512);
     }
-    assert.deepEqual(game.previews.at(-2).slice(1), [256, 8, 16, 8, 0, 8, 16, 8]);
-    assert.deepEqual(game.previews.at(-1).slice(1), [264, 0, 8, 8, 8, 0, 8, 8]);
+    assert.deepEqual(game.previews[16].slice(1), [256, 8, 16, 8, 0, 8, 16, 8]);
+    assert.deepEqual(game.previews[17].slice(1), [264, 0, 8, 8, 8, 0, 8, 8]);
   }
 });
 
@@ -2727,20 +2794,20 @@ test("placing a slab below a hovering player uses half-height rather than whole-
   }
 });
 
-test("new solo worlds have a clear plains spawn and legacy saves remain intact", () => {
+test("new solo worlds have a clear hills spawn and legacy saves remain intact", () => {
   const fresh = createGame();
-  assert.equal(fresh.model.dimensions.width, 64);
-  assert.equal(fresh.model.terrain, "forest-plains");
+  assert.equal(fresh.model.dimensions.width, 128);
+  assert.equal(fresh.model.terrain, "rugged-hills");
   const spawn = fresh.model.spawnCenter;
-  assert.ok(spawn.x < 38);
-  assert.equal(fresh.model.findSurface(spawn.x, spawn.z), 6);
+  const surface = fresh.model.findSurface(spawn.x, spawn.z);
+  assert.equal(fresh.model.getBlock(Math.floor(spawn.x), surface - 1, Math.floor(spawn.z)), 1);
   const legacy = createGame({ legacySave: true });
   assert.equal(legacy.model.dimensions.width, 40);
   assert.deepEqual(legacy.model.serialize(), legacy.originalSave.world);
   assert.equal(legacy.model.getBlock(38, 16, 38), 9);
   legacy.elements.get("#reset-world").dispatchEvent(new Event("click"));
-  assert.equal(legacy.model.dimensions.width, 64);
-  assert.equal(legacy.model.terrain, "forest-plains");
+  assert.equal(legacy.model.dimensions.width, 128);
+  assert.equal(legacy.model.terrain, "rugged-hills");
 });
 
 test("the oldest array-only solo save still loads as a 40-square world", () => {
@@ -2765,6 +2832,22 @@ test("switching between old and new rooms updates dimensions and restores the so
   game.emit("room-left", {});
   assert.equal(game.model.dimensions.width, 40);
   assert.deepEqual(game.model.serialize(), game.originalSave.world);
+});
+
+test("a 64-square solo world survives joining and leaving a 128-square room", () => {
+  const setup = createGame();
+  const old = setup.worldApi.createModel({ width: 64, depth: 64, height: 20, terrain: "forest-plains", seed: 12 });
+  old.setBlock(63, 16, 63, 9);
+  const snapshot = old.serialize();
+  const game = createGame({ soloWorld: snapshot,
+    roomOptions: { width: 128, depth: 128, height: 20, terrain: "rugged-hills" } });
+  assert.equal(JSON.stringify(game.model.serialize()), JSON.stringify(snapshot));
+  game.join();
+  assert.equal(game.model.dimensions.width, 128);
+  game.change(1, 127, 16, 127, 8);
+  assert.equal(game.model.getBlock(127, 16, 127), 8);
+  game.emit("room-left", {});
+  assert.equal(JSON.stringify(game.model.serialize()), JSON.stringify(snapshot));
 });
 
 test("shared edits never overwrite solo saves and leaving restores the original world", () => {

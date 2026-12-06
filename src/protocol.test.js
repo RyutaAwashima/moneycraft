@@ -27,7 +27,7 @@ test("player states must be finite and inside world bounds", () => {
   assert.equal(isPlayerStatePayload({ ...valid, y: Number.NaN }), false);
   assert.equal(isPlayerStatePayload({ ...valid, pitch: 2, locomotion: "grounded" }), false);
   assert.equal(isPlayerStatePayload(null), false);
-  assert.equal(PROTOCOL_VERSION, 12);
+  assert.equal(PROTOCOL_VERSION, 14);
 });
 
 test("locomotion is a required finite state and pose data cannot enter position packets", () => {
@@ -61,13 +61,13 @@ test("block edits validate identifiers, bounds and compare-and-set operations", 
   assert.equal(isBlockEditPayload(edit), true);
   assert.equal(isBlockEditPayload({ ...edit, block: 0, expectedBlock: 9 }), true);
   for (const invalid of [
-    null, { ...edit, x: 64 }, { ...edit, y: -1 }, { ...edit, z: 1.5 },
-    { ...edit, block: 18 }, { ...edit, expectedBlock: 18 }, { ...edit, expectedBlock: 1 },
+    null, { ...edit, x: 128 }, { ...edit, y: -1 }, { ...edit, z: 1.5 },
+    { ...edit, block: 24 }, { ...edit, expectedBlock: 24 }, { ...edit, expectedBlock: 1 },
     { ...edit, block: 0 }, { ...edit, orientation: -1 }, { ...edit, orientation: 24 },
     { ...edit, block: 0, orientation: 1 }, { ...edit, orientation: undefined },
     { ...edit, requestId: "" }, { ...edit, requestId: "x".repeat(65) },
   ]) assert.equal(isBlockEditPayload(invalid), false);
-  for (let block = 10; block <= 17; block += 1) {
+  for (let block = 10; block <= 23; block += 1) {
     assert.equal(isBlockEditPayload({ ...edit, block }), true);
     assert.equal(isBlockEditPayload({ ...edit, block: 0, expectedBlock: block }), true);
   }
@@ -86,8 +86,12 @@ test("validation uses the room size, including coordinates beyond the old edge",
   assert.equal(isBlockEditPayload(edit), true);
   assert.equal(isPlayerStatePayload(state, legacy), false);
   assert.equal(isBlockEditPayload(edit, legacy), false);
-  assert.equal(isPlayerStatePayload({ ...state, x: 64.01 }), false);
-  assert.equal(isBlockEditPayload({ ...edit, z: 64 }), false);
+  assert.equal(isPlayerStatePayload({ ...state, x: 128.01 }), false);
+  assert.equal(isBlockEditPayload({ ...edit, z: 128 }), false);
+  const old = { width: 64, depth: 64, height: 20 };
+  assert.equal(isPlayerStatePayload({ ...state, x: 64.01 }, old), false);
+  assert.equal(isBlockEditPayload({ ...edit, z: 64 }, old), false);
+  assert.equal(isBlockEditPayload({ ...edit, x: 127, z: 127 }), true);
 });
 
 test("slab merging allows only oriented slab-to-plank replacements", () => {

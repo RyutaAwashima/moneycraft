@@ -170,7 +170,7 @@ test("room edits broadcast only after persistence and survive a new Room instanc
   assert.deepEqual(one.messages.at(-1), two.messages.at(-1));
   const persisted = await room.getWorldSnapshot(123);
   const metadata = await ctx.storage.get("world");
-  assert.equal(metadata.partCount, 10);
+  assert.equal(metadata.partCount, 40);
   for (let i = 0; i < metadata.partCount; i += 1) {
     const part = await ctx.storage.get(`world-part-${i}`);
     assert.ok(part.byteLength <= 8192);
@@ -185,6 +185,30 @@ test("room edits broadcast only after persistence and survive a new Room instanc
   assert.deepEqual(two.messages.at(-1).payload, persisted);
   await send(restarted, two, "block-edit", { ...placement, requestId: "mine-1", block: 0, expectedBlock: 7 });
   assert.equal((await ctx.storage.get("world")).revision, 2);
+});
+
+test("eight builders receive edits and can request the same expanded world after restart", async () => {
+  const { ctx, room } = await setupRoom();
+  const players = Array.from({ length: 8 }, (_, index) => addPlayer(ctx, `builder-${index}`, {
+    x: 10.5 + index * 12, y: 19, z: 10.5, yaw: 0, pitch: 0, locomotion: "flying",
+  }));
+  await Promise.all(players.map((player, index) =>
+    send(room, player, "block-edit", {
+      ...placement, requestId: `builder-${index}`, x: 11 + index * 12, y: 19, z: 10, block: 6,
+    })));
+  for (const player of players) {
+    assert.deepEqual(player.messages.map((message) => message.type), Array(8).fill("block-changed"));
+    assert.deepEqual(player.messages.map((message) => message.payload.revision), [1, 2, 3, 4, 5, 6, 7, 8]);
+  }
+  const restarted = new Room(ctx);
+  for (const player of players) await send(restarted, player, "world-request", null);
+  const world = players[0].messages.at(-1).payload;
+  assert.equal(world.world.width, 128);
+  assert.equal(world.revision, 8);
+  for (const player of players) assert.deepEqual(player.messages.at(-1).payload, world);
+  for (let index = 0; index < players.length; index += 1) {
+    assert.equal(world.world.blocks[(19 * 128 + 10) * 128 + 11 + index * 12], 6);
+  }
 });
 
 test("simultaneous edits are serialized and only one empty-cell placement wins", async () => {
@@ -237,6 +261,42 @@ test("colored walls, slabs and stairs synchronize, persist, rejoin and survive b
     .every((block, index) => block === persisted.world.blocks[index]), true);
 });
 
+test("new building materials synchronize and survive restart and backup restoration", async () => {
+  const { ctx, room } = await setupRoom();
+  const one = addPlayer(ctx);
+  const two = addPlayer(ctx, "player-2");
+  for (let block = 18; block <= 23; block += 1) {
+    const index = block - 18;
+    await send(room, one, "block-edit", {
+      ...placement, requestId: `material-${block}`, block,
+      x: 12 + index % 3, z: 9 + Math.floor(index / 3),
+    });
+    assert.equal(one.messages.at(-1).type, "block-changed");
+    assert.equal(one.messages.at(-1).payload.block, block);
+    assert.deepEqual(one.messages.at(-1), two.messages.at(-1));
+  }
+  const persisted = await room.getWorldSnapshot(123);
+  assert.equal(persisted.revision, 6);
+  const restarted = new Room(ctx);
+  await send(restarted, two, "world-request", null);
+  assert.deepEqual(two.messages.at(-1).payload, persisted);
+  const headers = { "Content-Type": "application/json", "X-Room-Owner-Token": "a".repeat(32) };
+  const response = await restarted.fetch(new Request("https://room.internal/internal/backups", {
+    method: "POST", headers, body: JSON.stringify({ name: "new-materials" }),
+  }));
+  assert.equal(response.status, 201);
+  const { backup } = await response.json();
+  await send(restarted, one, "block-edit", {
+    ...placement, z: 9, requestId: "remove-sand", block: 0, expectedBlock: 18,
+  });
+  assert.equal(one.messages.at(-1).type, "block-changed");
+  const restored = await restarted.fetch(new Request("https://room.internal/internal/backups/restore", {
+    method: "POST", headers, body: JSON.stringify({ backupId: backup.id }),
+  }));
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await restarted.getWorldSnapshot(123)).world, persisted.world);
+});
+
 test("log orientation synchronizes and survives room restart and backup restoration", async () => {
   const { ctx, room } = await setupRoom();
   const one = addPlayer(ctx);
@@ -275,9 +335,9 @@ test("log orientation synchronizes and survives room restart and backup restorat
 test("old protocol edits cannot introduce materials into an incompatible client session", async () => {
   const { ctx, room } = await setupRoom();
   const socket = addPlayer(ctx);
-  for (const v of [4, 5, 6, 7, 8, 9, 10]) {
+  for (const v of [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
     await room.webSocketMessage(socket, JSON.stringify({
-      v, type: "block-edit", payload: { ...placement, block: 17 },
+      v, type: "block-edit", payload: { ...placement, block: 23 },
     }));
   }
   assert.equal(socket.messages.at(-1).v, PROTOCOL_VERSION);
@@ -528,7 +588,7 @@ test("derived corners synchronize without secondary edits and survive restart, r
 test("invalid, distant and player-overlapping edits cannot mutate the world", async () => {
   const { ctx, room } = await setupRoom();
   const socket = addPlayer(ctx);
-  await send(room, socket, "block-edit", { ...placement, block: 18 });
+  await send(room, socket, "block-edit", { ...placement, block: 24 });
   assert.equal(socket.messages.at(-1).payload.code, "invalid_message");
   await send(room, socket, "block-edit", { ...placement, x: 30 });
   assert.equal(socket.messages.at(-1).payload.code, "out_of_reach");
@@ -911,17 +971,17 @@ test("version-one backups restore with default orientation and version-two stora
 
 test("large-room edge edits persist only the changed part and metadata", async () => {
   const { ctx, room } = await setupRoom();
-  const socket = addPlayer(ctx, "edge-player", { x: 60.5, y: 16, z: 60.5, yaw: 0, pitch: 0, locomotion: "grounded" });
+  const socket = addPlayer(ctx, "edge-player", { x: 124.5, y: 16, z: 124.5, yaw: 0, pitch: 0, locomotion: "grounded" });
   const put = ctx.storage.put.bind(ctx.storage);
   const writes = [];
   ctx.storage.put = async (key, value) => { writes.push(key); await put(key, value); };
-  const edit = { ...placement, x: 63, z: 63, block: 8 };
+  const edit = { ...placement, x: 127, z: 127, block: 8 };
   await send(room, socket, "block-edit", edit);
   assert.equal(socket.messages.at(-1).type, "block-changed");
-  assert.deepEqual(writes, ["world-part-8", "world-orientation-part-8", "world"]);
+  assert.deepEqual(writes, ["world-part-33", "world-orientation-part-33", "world"]);
   const restored = await new Room(ctx).getWorldSnapshot(123);
-  assert.equal(restored.world.blocks[(16 * 64 + 63) * 64 + 63], 8);
-  assert.equal(restored.world.terrain, "forest-plains");
+  assert.equal(restored.world.blocks[(16 * 128 + 127) * 128 + 127], 8);
+  assert.equal(restored.world.terrain, "rugged-hills");
 });
 
 test("part and revision writes roll back together on storage failure", async () => {

@@ -710,7 +710,7 @@ export class Room {
     if (!globalThis.MoneycraftWorld.isSupportedDimensions(world)
       || ![globalThis.MoneycraftWorld.formatVersion, globalThis.MoneycraftWorld.formatVersion - 1].includes(world.version)
       || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0
-      || !["legacy", "forest-plains"].includes(world.terrain ?? "legacy")
+      || !["legacy", "forest-plains", "rugged-hills"].includes(world.terrain ?? "legacy")
       || !Array.isArray(world.blocks) || world.blocks.length !== world.width * world.depth * world.height
       || !world.blocks.every((block) => Number.isInteger(block) && block >= 0 && block <= globalThis.MoneycraftWorld.blocks.length)
       || (world.version === globalThis.MoneycraftWorld.formatVersion

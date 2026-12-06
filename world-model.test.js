@@ -25,7 +25,7 @@ test("same seed creates identical worlds", () => {
 test("64-square forest-plains worlds guarantee a level, tree-free building area", () => {
   const api = context.MoneycraftWorld;
   for (const seed of [1, 123, 20261015]) {
-    const world = createModel({ ...api.defaultOptions, seed });
+    const world = createModel({ width: 64, depth: 64, height: 20, terrain: "forest-plains", seed });
     const groundHeights = new Set();
     let forestTrunks = 0;
     for (let z = 0; z < 64; z += 1) {
@@ -48,12 +48,14 @@ test("64-square forest-plains worlds guarantee a level, tree-free building area"
     assert.ok(groundHeights.size > 1);
     assert.equal(world.terrain, "forest-plains");
     assert.ok(world.spawnCenter.x < 38);
-    assert.deepEqual(world.serialize(), createModel({ ...api.defaultOptions, seed }).serialize());
+    assert.deepEqual(world.serialize(), createModel({
+      width: 64, depth: 64, height: 20, terrain: "forest-plains", seed,
+    }).serialize());
   }
 });
 
 test("forest-plains terrain selection round-trips and survives reset", () => {
-  const options = context.MoneycraftWorld.defaultOptions;
+  const options = { width: 64, depth: 64, height: 20, terrain: "forest-plains" };
   const world = createModel({ ...options, seed: 123 });
   const restored = createModel({ width: 64, depth: 64, height: 20 });
   assert.equal(restored.load(world.serialize()), true);
@@ -62,6 +64,59 @@ test("forest-plains terrain selection round-trips and survives reset", () => {
   const before = restored.serialize();
   assert.equal(restored.load({ ...before, terrain: "unknown" }), false);
   assert.deepEqual(restored.serialize(), before);
+});
+
+test("rugged 128-square worlds have distinct seeded hills and connected clear building sites", () => {
+  const snapshots = [];
+  for (const seed of [1, 123, 20261015]) {
+    const world = createModel({ ...context.MoneycraftWorld.defaultOptions, seed });
+    assert.equal(world.terrain, "rugged-hills");
+    const ground = [];
+    const passable = [];
+    for (let z = 0; z < 128; z += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        let y = 19;
+        while (world.getBlock(x, y, z) !== 1 && y > 0) y -= 1;
+        ground[z * 128 + x] = y;
+        passable[z * 128 + x] = world.getBlock(x, y + 1, z) === 0 && world.getBlock(x, y + 2, z) === 0;
+      }
+    }
+    assert.ok(Math.max(...ground) - Math.min(...ground) >= 5);
+    for (const z of [25, 64, 102]) for (const x of [25, 64, 102]) {
+      const height = ground[z * 128 + x];
+      for (let dz = -4; dz <= 4; dz += 1) for (let dx = -4; dx <= 4; dx += 1) {
+        assert.equal(ground[(z + dz) * 128 + x + dx], height);
+        assert.equal(passable[(z + dz) * 128 + x + dx], true);
+      }
+    }
+    const start = 64 * 128 + 64;
+    const visited = new Set([start]);
+    const queue = [start];
+    for (let i = 0; i < queue.length; i += 1) {
+      const current = queue[i];
+      const x = current % 128;
+      const z = Math.floor(current / 128);
+      for (const [nx, nz] of [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]) {
+        if (nx < 0 || nx >= 128 || nz < 0 || nz >= 128) continue;
+        const next = nz * 128 + nx;
+        if (!visited.has(next) && passable[next] && Math.abs(ground[next] - ground[current]) <= 1) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    for (const z of [25, 64, 102]) for (const x of [25, 64, 102]) {
+      assert.equal(visited.has(z * 128 + x), true, `seed ${seed}: clearing ${x},${z}`);
+    }
+    const snapshot = world.serialize();
+    assert.equal(snapshot.blocks.length, 128 * 128 * 20);
+    const restored = createModel({ width: 128, depth: 128, height: 20 });
+    assert.equal(restored.load(snapshot), true);
+    restored.reset(seed);
+    assert.deepEqual(restored.serialize(), snapshot);
+    snapshots.push(ground);
+  }
+  assert.notDeepEqual(snapshots[0], snapshots[1]);
 });
 
 test("the legacy 40-square generator remains identical to the published hills", () => {
@@ -78,7 +133,7 @@ test("block access enforces coordinates and block identifiers", () => {
   assert.equal(world.setBlock(2, 3, 4, 5), true);
   assert.equal(world.getBlock(2, 3, 4), 5);
   assert.equal(world.setBlock(-1, 3, 4, 1), false);
-  assert.equal(world.setBlock(2, 3, 4, 18), false);
+  assert.equal(world.setBlock(2, 3, 4, context.MoneycraftWorld.blocks.length + 1), false);
   assert.equal(world.getBlock(2, 3, 4), 5);
 });
 
@@ -207,7 +262,7 @@ test("upper slabs preserve half-cell geometry and placement rules across saves",
   }
 });
 
-test("all seventeen materials round-trip while old five- and nine-block saves remain compatible", () => {
+test("all materials round-trip while old five- and nine-block saves remain compatible", () => {
   const old = createModel({ width: 12, depth: 12, height: 12, blockCount: 5, seed: 7 });
   const world = createWorld();
   assert.equal(world.load(old.serialize()), true);
@@ -215,7 +270,7 @@ test("all seventeen materials round-trip while old five- and nine-block saves re
   nine.setBlock(1, 9, 1, 9);
   assert.equal(world.load(nine.serialize()), true);
   assert.equal(world.getBlock(1, 9, 1), 9);
-  for (let id = 1; id <= 17; id += 1) {
+  for (let id = 1; id <= context.MoneycraftWorld.blocks.length; id += 1) {
     assert.equal(world.setBlock(id % 12, 9, Math.floor(id / 12), id), true);
   }
   const restored = createWorld();
@@ -223,7 +278,7 @@ test("all seventeen materials round-trip while old five- and nine-block saves re
   assert.deepEqual(restored.serialize(), world.serialize());
   assert.equal(nine.load(world.serialize()), false);
   assert.deepEqual(Array.from(context.MoneycraftWorld.blocks, (block) => block.id),
-    Array.from({ length: 17 }, (_, index) => index + 1));
+    Array.from({ length: 23 }, (_, index) => index + 1));
   assert.throws(() => createModel({ width: 1, depth: 1, height: 1, blockCount: 256 }), /positive integers/);
 });
 

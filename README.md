@@ -420,6 +420,10 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
 - `1`–`6` select categories: nature/terrain, basic building materials, stairs,
   slabs, windows/glass and colored blocks. Each category recalls its last
   confirmed block. `7`–`9` are currently unassigned, rather than material shortcuts.
+- The new sand, gravel, stone brick, cobblestone, dark planks and white tile
+  have generated textures. The local terrain and material changes use protocol
+  v14; clients and the room Worker must be updated together. Existing world saves remain readable
+  by the updated version, but older clients cannot read worlds containing them.
 - Press `R` to open the current category's block picker. Use the wheel or
   up/down arrows to preview candidates; `R` or `Enter` confirms, and `Esc`
   cancels. Clicking/tapping a candidate confirms it immediately. Explicit
@@ -429,6 +433,8 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
   names and their remembered blocks and wraps on narrow screens.
 - While the picker is closed, the wheel cycles categories over the selector,
   or over the game when the mouse is captured. While open, it cycles candidates.
+  Small wheel or trackpad movements accumulate before changing selection, and
+  rapid changes are limited to reduce accidental skipping.
   Movement/look, jumping and building inputs stop during selection; gravity and
   shared-world updates continue. Leaving the page, releasing mouse capture or
   changing rooms cancels unconfirmed selection and clears held input.
@@ -443,6 +449,8 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
   a virtual pad stays visible while idle. Use the on-screen buttons to mine,
   place, and jump. Double-tap jump to toggle flight; hold the ascent or descent
   button to change height. Releasing a touch or leaving the page clears held input.
+- Open **操作ガイド** in the game toolbar for a short building-material and
+  basic-controls guide, including in fullscreen.
 - Use the fullscreen button to show just the game, controls, and hotbar.
   On touch devices, open **画面メニュー** and select **全画面解除** to leave;
   tapping outside the menu only closes the menu. `Esc` also exits. If the
@@ -532,17 +540,16 @@ world. The reset button is disabled while joining or participating in a room.
 
 ## Terrain and world sizes
 
-New solo worlds and newly created rooms are **64 × 64 × 20**. The western
-38 × 64 columns (about 60% of the area) are level grassland: grass at block
-height 5, with no trees or leaves above it. The remaining eastern area is
-forest with hills and denser trees. A six-column transition eases the terrain
-from the plain into the hills. Players spawn in the grassland.
+New solo worlds and newly created rooms are **128 × 128 × 20**, with seeded
+hills and forests. Nine clearings, including the central spawn, provide flat
+9 × 9 building sites. Height varies with the seed; the terrain leaves space
+above hills for building. There are no rivers or caves.
 
-Existing **40 × 40 × 20** local saves and rooms keep their dimensions, terrain,
+Existing **40 × 40 × 20** and **64 × 64 × 20** local saves and rooms keep their dimensions, terrain,
 and buildings. The oldest array-only local saves are also supported. Simply
 reloading or rejoining does not regenerate or enlarge an existing world.
 Creating a new room gives the new terrain. Resetting a solo world explicitly
-replaces it with a fresh 64-square world, after confirmation; this deletes its
+replaces it with a fresh 128-square world, after confirmation; this deletes its
 existing buildings. To keep an old solo world, use a new room instead of reset.
 The game header shows the current world's size and terrain.
 
@@ -658,6 +665,10 @@ The published client currently connects to
 `https://moneycraft-realtime.pitagoramin-shizuoka.workers.dev`. The Worker uses
 Cloudflare Durable Objects for room state; local Durable Object storage is for
 development only. The client and Worker are deployed separately.
+
+The locally implemented 128-square terrain and new building materials use
+protocol **v14** and are not deployed. The Worker and client must be updated
+together; earlier clients cannot join until reloaded with the matching version.
 
 The 2026-11-04 third-person and animation-sharing release uses protocol **v12**.
 It replaces the earlier v11 avatar-sharing release. The v12 Worker is deployed

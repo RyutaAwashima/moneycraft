@@ -9,6 +9,7 @@
   const blockPickerTitle = document.querySelector("#block-picker-title");
   const blockCandidate = document.querySelector("#block-candidate");
   const chooseBlock = document.querySelector("#choose-block");
+  const chooseBlockIntro = document.querySelector("#choose-block-intro");
   const selectionStatus = document.querySelector("#block-selection-status");
   const selectedBlockName = document.querySelector("#selected-block-name");
   const message = document.querySelector("#game-message");
@@ -300,8 +301,8 @@
   const remotePlayerLabelElements = new Map();
   let selectedBlock = 1;
   const blockCategories = [
-    { id: "nature", name: "自然・地形", blocks: [1, 2, 3, 4, 5] },
-    { id: "building", name: "基本建材", blocks: [6, 7, 8] },
+    { id: "nature", name: "自然・地形", blocks: [1, 2, 3, 4, 5, 18, 19] },
+    { id: "building", name: "基本建材", blocks: [6, 7, 8, 20, 21, 22, 23] },
     { id: "stairs", name: "階段", blocks: [17] },
     { id: "slabs", name: "ハーフ", blocks: [16] },
     { id: "glass", name: "窓・ガラス", blocks: [9] },
@@ -311,6 +312,11 @@
   let selectedCategory = 0;
   let pickerOpen = false;
   let candidateBlock = selectedBlock;
+  const WHEEL_STEP = 40;
+  const WHEEL_INTERVAL_MS = 140;
+  const WHEEL_IDLE_MS = 300;
+  let wheelDistance = 0;
+  let lastWheelInput = -Infinity;
   let lastSelectionWheel = -Infinity;
   let program;
   let avatarPositionBuffer;
@@ -380,6 +386,7 @@
   function updateWorldLabel() {
     const { width, depth } = worldModel.dimensions;
     document.querySelector("#world-label").textContent = bossTest ? `ボス用テストエリア · ${width}×${depth}`
+      : worldModel.terrain === "rugged-hills" ? `丘と森 · ${width}×${depth}`
       : worldModel.terrain === "forest-plains"
       ? `草原と森 · ${width}×${depth}`
       : `ひだまりの丘 · ${width}×${depth}`;
@@ -693,11 +700,30 @@
           if (id === 7 && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) {
             color = [200, 185, 161];
           }
-          if (id === 8 || id >= 10) color = base.map((channel) => channel + noise * 0.25);
+          if (id === 8 || (id >= 10 && id <= 15)) color = base.map((channel) => channel + noise * 0.25);
           if (id === 9) {
             if (x === 0 || y === 0 || x === 15 || y === 15 || x === 7 || y === 7) color = [227, 223, 206];
             else if ((x + y) % 14 < 2) color = [194, 227, 236];
           }
+          if (id === 18) color = base.map((channel) => channel + noise * 0.6);
+          if (id === 19 && (x * 3 + y * 5 + x * y) % 11 < 3) {
+            color = base.map((channel) => channel + noise - 26);
+          }
+          if (id === 20 && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) {
+            color = [86, 91, 89];
+          }
+          if (id === 21) {
+            const row = Math.floor(y / 5);
+            const offsetX = x + (row % 2) * 3;
+            const dx = (offsetX % 6 - 2.5) / 2.8;
+            const dy = (y % 5 - 2) / 2.4;
+            const shade = ((Math.floor(offsetX / 6) + row * 3) % 3 - 1) * 9;
+            color = base.map((channel) => channel + noise + (dx * dx + dy * dy > 0.8 ? -38 : 8 + shade));
+          }
+          if (id === 22 && (y % 4 === 0 || (x === (Math.floor(y / 4) % 2) * 8 && y % 4 !== 0))) {
+            color = [63, 39, 24];
+          }
+          if (id === 23 && (x % 8 === 0 || y % 8 === 0)) color = [158, 163, 157];
           if (tile === blocks.length && y < 3 + x % 2) color = blocks[0].color.map((channel) => channel * 255 + noise);
           if (tile === blocks.length + 1) {
             const ring = Math.floor(Math.hypot(x - 7.5, y - 7.5)) % 3 === 0 ? -28 : 12;
@@ -1053,6 +1079,7 @@
     blockPickerTitle.textContent = `${selectedCategory + 1} · ${category.name}`;
     blockCandidate.textContent = `${blocks[candidateBlock - 1].name} · ${category.blocks.indexOf(candidateBlock) + 1} / ${category.blocks.length}`;
     chooseBlock.setAttribute("aria-expanded", String(pickerOpen));
+    chooseBlockIntro.setAttribute("aria-expanded", String(pickerOpen));
     blockPicker.hidden = !pickerOpen;
   }
 
@@ -1092,6 +1119,7 @@
   function selectCategory(index) {
     closeBlockPicker(false);
     stopBlockAction();
+    wheelDistance = 0;
     selectedCategory = index;
     selectedBlock = categorySelections.get(blockCategories[index].id);
     candidateBlock = selectedBlock;
@@ -1102,6 +1130,7 @@
 
   function openBlockPicker() {
     clearInput();
+    lastSelectionWheel = -Infinity;
     pickerOpen = true;
     candidateBlock = selectedBlock;
     updateBlockSelection();
@@ -1109,8 +1138,15 @@
     if (document.pointerLockElement !== canvas) blockOptions.children[candidateBlock - 1].focus();
   }
 
+  function toggleBlockPicker() {
+    if (pickerOpen) closeBlockPicker(false);
+    else openBlockPicker();
+  }
+
   function closeBlockPicker(confirm) {
     if (!pickerOpen) return;
+    wheelDistance = 0;
+    lastSelectionWheel = -Infinity;
     const restoreFocus = blockPicker.contains(document.activeElement);
     pickerOpen = false;
     if (confirm) {
@@ -1141,9 +1177,20 @@
     if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
     event.preventDefault();
     const now = performance.now();
-    if (now - lastSelectionWheel < 100) return;
+    if (now - lastWheelInput > WHEEL_IDLE_MS || Math.sign(wheelDistance) !== Math.sign(event.deltaY)) {
+      wheelDistance = 0;
+    }
+    lastWheelInput = now;
+    if (now - lastSelectionWheel < WHEEL_INTERVAL_MS) {
+      wheelDistance = 0;
+      return;
+    }
+    const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? WHEEL_STEP : 1;
+    wheelDistance += event.deltaY * scale;
+    if (Math.abs(wheelDistance) < WHEEL_STEP) return;
+    const direction = Math.sign(wheelDistance);
+    wheelDistance = 0;
     lastSelectionWheel = now;
-    const direction = Math.sign(event.deltaY);
     if (pickerOpen) cycleBlockCandidate(direction);
     else selectCategory((selectedCategory + direction + blockCategories.length) % blockCategories.length);
   }
@@ -2245,6 +2292,7 @@
   }
   function clearInput() {
     closeBlockPicker(false);
+    wheelDistance = 0;
     lastForwardTime = -Infinity;
     doubleTapSprint = false;
     stopBlockAction();
@@ -2366,10 +2414,8 @@
     keys.delete(event.code);
     if (event.code === "KeyW") doubleTapSprint = false;
   });
-  chooseBlock.addEventListener("click", () => {
-    if (pickerOpen) closeBlockPicker(false);
-    else openBlockPicker();
-  });
+  chooseBlock.addEventListener("click", toggleBlockPicker);
+  chooseBlockIntro.addEventListener("click", toggleBlockPicker);
   document.querySelector("#confirm-block-picker").addEventListener("click", () => closeBlockPicker(true));
   document.querySelector("#cancel-block-picker").addEventListener("click", () => closeBlockPicker(false));
   document.querySelector(".game-footer").addEventListener("wheel", handleSelectionWheel, { passive: false });
@@ -2524,7 +2570,7 @@
       return;
     }
     if (roomMode !== "solo") return;
-    if (!window.confirm("ひとり用ワールドを新しい64×64の草原と森に置き換えますか？今の建築は削除されます。")) return;
+    if (!window.confirm("ひとり用ワールドを新しい128×128の丘と森に置き換えますか？今の建築は削除されます。")) return;
     worldModel = globalThis.MoneycraftWorld.createModel({
       ...globalThis.MoneycraftWorld.defaultOptions, seed: Date.now(),
     });

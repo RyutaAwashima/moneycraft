@@ -49,7 +49,8 @@
       <section class="intro" aria-labelledby="game-title">
         <p class="eyebrow">BUILD A LITTLE WORLD</p>
         <h1 id="game-title">ブロックの世界へようこそ</h1>
-        <p class="intro-copy">一人称の世界を歩き回って、ブロックで自由に建築しよう。</p>
+        <p class="intro-copy">建材を選んで、ブロックを置いてみよう。</p>
+        <button class="intro-build-button" id="choose-block-intro" type="button" aria-controls="block-picker" aria-expanded="false">まずは建材を選ぶ</button>
         <div id="boss-test-controls" hidden>
           <p>ボス用テストエリア：設置・破壊不可。通常ワールドの保存データは変更しません。
             半ブロック段差のあるコースと溝を配置。敵に近づくと踏みつけを予告し、予告中に攻撃範囲から離れると回避できます。テスト中のため攻撃にダメージはありません。</p>
@@ -63,9 +64,24 @@
         <div class="game-toolbar">
           <div class="world-label">
             <span class="sun-icon" aria-hidden="true">☀</span>
-            <span id="world-label">草原と森 · 64×64</span>
+            <span id="world-label">丘と森 · 128×128</span>
           </div>
           <div class="game-actions">
+            <details class="build-guide">
+              <summary>操作ガイド</summary>
+              <div class="build-guide-panel">
+                <h2>建材を選んで、置いてみよう</h2>
+                <ol>
+                  <li><strong>種類を選ぶ：</strong>画面下の「自然・地形」「基本建材」「色付き」などを押します。PCでは <kbd>1</kbd>〜<kbd>6</kbd> でも切り替えられます。</li>
+                  <li><strong>一覧を開く：</strong>「建材を選ぶ」を押すか、選んでいる種類をもう一度押します。PCでは <kbd>R</kbd> でも開けます。</li>
+                  <li><strong>素材を決める：</strong>一覧の素材をクリック／タップすると決まります。マウスを使って見回しているときは、ホイールか <kbd>↑</kbd><kbd>↓</kbd> で選び、<kbd>R</kbd> または <kbd>Enter</kbd> で決定、<kbd>Esc</kbd> で取消できます。</li>
+                  <li><strong>置く・掘る：</strong>一人称で中央の照準を近くのブロックに合わせ、右クリックで置き、左クリックで掘ります。タッチ端末では「置く」「掘る」を使います。</li>
+                </ol>
+                <p>一覧を閉じた状態では、画面下の選択欄の上、またはマウスで見回し中のホイールで種類を切り替えます。選んだ素材は種類別に覚えられます。</p>
+                <p><strong>歩く・見る：</strong>PCは画面をクリックし、<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> で移動、マウスで見回し、<kbd>Space</kbd> でジャンプ。タッチ端末は左のパッドで移動、画面右のドラッグで見回します。</p>
+                <p>三人称では置いたり掘ったりできません。「視点」または <kbd>V</kbd> で一人称に戻せます。</p>
+              </div>
+            </details>
             <div class="sound-controls">
               <button class="reset-button sound-toggle" id="sound-toggle" type="button" aria-pressed="false">音声：OFF</button>
               <label for="sound-volume">音量</label>
@@ -145,7 +161,7 @@
         </article>
       </section>
       <p class="local-note">ひとり用ワールドはこのブラウザーに自動保存。共同建築は部屋コードで再参加すると続けられます。部屋を閉じると共有ワールドは削除されます。</p>
-      <p class="local-note">新しいワールドは64×64。平らな草原が約6割、森が約4割です。既存のワールドは地形・広さ・建築をそのまま維持します。</p>
+      <p class="local-note">新しいワールドは128×128。丘と森を探索し、家を建てられる平地も見つけられます。既存のワールドは地形・広さ・建築をそのまま維持します。</p>
       </section>
 
       <section class="multiplayer-panel" id="room-view" role="tabpanel" aria-labelledby="room-tab" hidden>

@@ -4,7 +4,7 @@
   const FORMAT_VERSION = 2;
   const PREVIOUS_FORMAT_VERSION = 1;
   const DEFAULT_SEED = 20261015;
-  const DEFAULT_OPTIONS = Object.freeze({ width: 64, depth: 64, height: 20, terrain: "forest-plains" });
+  const DEFAULT_OPTIONS = Object.freeze({ width: 128, depth: 128, height: 20, terrain: "rugged-hills" });
   const LEGACY_OPTIONS = Object.freeze({ width: 40, depth: 40, height: 20, terrain: "legacy" });
   const ORIENTATION_COUNT = 24;
   const DIRECTIONS = Object.freeze([
@@ -161,6 +161,12 @@
       bounds: slabBounds, textureBlock: 6, orientationMode: "slab" },
     { id: 17, name: "板材の階段", color: [0.73, 0.53, 0.31],
       textureBlock: 6, orientationMode: "horizontal" },
+    { id: 18, name: "砂ブロック", color: [0.85, 0.78, 0.58] },
+    { id: 19, name: "砂利ブロック", color: [0.53, 0.51, 0.47] },
+    { id: 20, name: "石レンガ", color: [0.57, 0.60, 0.59] },
+    { id: 21, name: "丸石ブロック", color: [0.47, 0.50, 0.48] },
+    { id: 22, name: "濃い木の板材", color: [0.42, 0.28, 0.18] },
+    { id: 23, name: "白いタイル", color: [0.88, 0.88, 0.83] },
   ].map((block) => Object.freeze({
     ...block, bounds: block.bounds ?? cubeBounds, renderLayer: block.renderLayer ?? "opaque",
     boxes: block.orientationMode === "horizontal" ? stairBoxes.get(0)
@@ -261,7 +267,7 @@
 
   function isSupportedDimensions(value) {
     return value !== null && typeof value === "object" && value.height === 20
-      && ((value.width === 40 && value.depth === 40) || (value.width === 64 && value.depth === 64));
+      && [40, 64, 128].includes(value.width) && value.width === value.depth;
   }
 
   function createModel({ width, depth, height, blockCount = blocks.length, seed = DEFAULT_SEED, terrain = "legacy" }) {
@@ -269,7 +275,7 @@
       || width < 1 || depth < 1 || height < 1 || blockCount < 1 || blockCount > 255) {
       throw new TypeError("World dimensions must be positive integers and block count must be between 1 and 255.");
     }
-    if (!["legacy", "forest-plains"].includes(terrain)) throw new TypeError("Unknown terrain generator.");
+    if (!["legacy", "forest-plains", "rugged-hills"].includes(terrain)) throw new TypeError("Unknown terrain generator.");
 
     let data = new Uint8Array(width * depth * height);
     let orientationData = new Uint8Array(width * depth * height);
@@ -402,12 +408,34 @@
       data = new Uint8Array(width * depth * height);
       orientationData = new Uint8Array(width * depth * height);
       const heights = Array.from({ length: depth }, () => Array(width).fill(0));
+      const heightRandom = randomGenerator(worldSeed);
+      const phases = Array.from({ length: 4 }, () => heightRandom() * 200);
+      const naturalHeight = (x, z) => Math.max(2, Math.min(10, Math.round(
+        5.5 + 2.4 * Math.sin((x + phases[0]) * 0.075)
+        + 1.8 * Math.sin((z + phases[1]) * 0.09)
+        + 1.2 * Math.sin((x + z + phases[2]) * 0.06)
+        + Math.sin((x - z + phases[3]) * 0.13)
+      )));
+      const centersX = [0.2, 0.5, 0.8].map((fraction) => Math.floor(width * fraction));
+      const centersZ = [0.2, 0.5, 0.8].map((fraction) => Math.floor(depth * fraction));
+      const clearings = terrainType === "rugged-hills"
+        ? centersZ.flatMap((z) => centersX.map((x) => ({ x, z, height: naturalHeight(x, z) })))
+        : [];
       for (let z = 0; z < depth; z += 1) {
         for (let x = 0; x < width; x += 1) {
           const transition = Math.max(0, Math.min(1, (x - plainsWidth) / 6));
           const blend = transition * transition * (3 - 2 * transition);
-          const surface = terrainType === "legacy" ? terrainHeight(x, z)
-            : x < plainsWidth ? 5 : Math.round(5 + (terrainHeight(x, z) - 5) * blend);
+          let surface = terrainType === "legacy" ? terrainHeight(x, z)
+            : terrainType === "forest-plains"
+              ? x < plainsWidth ? 5 : Math.round(5 + (terrainHeight(x, z) - 5) * blend)
+              : naturalHeight(x, z);
+          for (const clearing of clearings) {
+            const distance = Math.max(Math.abs(x - clearing.x), Math.abs(z - clearing.z));
+            if (distance > 8) continue;
+            const t = Math.max(0, Math.min(1, (distance - 4) / 4));
+            const easing = t * t * (3 - 2 * t);
+            surface = Math.round(clearing.height * (1 - easing) + surface * easing);
+          }
           heights[z][x] = surface;
           for (let y = 0; y <= surface && y < height; y += 1) {
             setBlock(x, y, z, y === surface ? 1 : y >= surface - 3 ? 2 : 3);
@@ -416,10 +444,17 @@
       }
 
       const random = randomGenerator(worldSeed);
+      const treePositions = [];
       for (let z = 3; z < depth - 3; z += 1) {
         for (let x = 3; x < width - 3; x += 1) {
           if (terrainType === "forest-plains" && x < plainsWidth + 2) continue;
-          if (random() > (terrainType === "legacy" ? 0.04 : 0.08)) continue;
+          if (clearings.some((clearing) => Math.max(Math.abs(x - clearing.x), Math.abs(z - clearing.z)) <= 7)) continue;
+          const treeChance = terrainType === "legacy" ? 0.04 : terrainType === "forest-plains" ? 0.08
+            : 0.01 + 0.025 * (0.5 + 0.5 * Math.sin((x + phases[0]) * 0.06) * Math.cos((z + phases[1]) * 0.07));
+          if (random() > treeChance) continue;
+          if (terrainType === "rugged-hills"
+            && treePositions.some((tree) => (tree.x - x) ** 2 + (tree.z - z) ** 2 < 25)) continue;
+          if (terrainType === "rugged-hills") treePositions.push({ x, z });
           const ground = heights[z][x];
           const trunkHeight = 3 + Math.floor(random() * 2);
           for (let dy = 1; dy <= trunkHeight; dy += 1) setBlock(x, ground + dy, z, 4);
@@ -459,7 +494,7 @@
         || snapshot.width !== width || snapshot.depth !== depth || snapshot.height !== height)) {
         return false;
       }
-      if (!["legacy", "forest-plains"].includes(nextTerrain)) return false;
+      if (!["legacy", "forest-plains", "rugged-hills"].includes(nextTerrain)) return false;
       if (!Array.isArray(blocks) || blocks.length !== data.length
         || !blocks.every((block) => Number.isInteger(block) && block >= 0 && block <= blockCount)) {
         return false;
