@@ -417,9 +417,9 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
 - Wood logs align their long axis with the face you place them against.
 - Hold the left or right mouse button while the pointer is locked to repeat mining or placement; on touch devices, hold the on-screen mine or place button
 - A thin gold outline marks the block currently under the crosshair
-- `1`–`6` select categories: nature/terrain, basic building materials, stairs,
-  slabs, windows/glass and colored blocks. Each category recalls its last
-  confirmed block. `7`–`9` are currently unassigned, rather than material shortcuts.
+- `1`–`7` select categories: nature/terrain, basic building materials, stairs,
+  slabs, windows/glass, colored blocks and furniture. Each category recalls its last
+  confirmed block. `8`–`9` are currently unassigned, rather than material shortcuts.
 - The new sand, gravel, stone brick, cobblestone, dark planks and white tile
   have generated textures. The terrain and material changes use protocol
   v14; clients and the room Worker must be updated together. Existing world saves remain readable
@@ -459,7 +459,7 @@ Include effect checks with `node --test mob.test.js silhouette-effect.test.js mo
   **全画面表示に戻す** in the menu to request native fullscreen again.
   Browsers without element fullscreen support use the page-filling layout.
 
-All seventeen blocks have small procedural pixel textures. Planks, bricks, a white
+Blocks have small procedural pixel textures. Planks, bricks, a white
 wall, and a translucent window are available alongside the original
 five materials. Six solid colored walls (red, blue, yellow, green, purple, and
 black) provide decoration without changing cube collision. Window frames are
@@ -527,6 +527,15 @@ walls still require jumping; step-up is disabled while airborne or flying.
 Descending uses normal gravity. This intentionally replaces the previous
 jump-required slab behavior.
 
+The furniture category contains a table, chair, bed, shelf and bookshelf.
+Their shapes use the existing plank texture or generated bed and book textures;
+they are decorative and cannot be sat on, slept in or used for storage. Furniture
+faces the player's horizontal direction when placed. A bed occupies two cells in
+that direction and needs both to be empty; mining either half removes both.
+Shared beds are saved and broadcast as one edit. Furniture requires protocol
+v15, so clients and the Worker must be updated together; older clients cannot
+read saves containing these blocks.
+
 Step-up keeps physical collision and network positions immediate, while the
 local camera follows the rise smoothly (about 0.15-0.2 seconds to settle most
 of a half-step). This uses time-based interpolation, not blur. Targeting and
@@ -565,6 +574,12 @@ being broadcast to everyone, including the editor. Conflicting edits use
 server processing order and compare the expected block before applying.
 Clients request a fresh snapshot on revision gaps, conflicts, or edit timeouts.
 Only edited chunks and their affected neighbors are rebuilt.
+
+If a shared edit or resynchronization leaves a player inside a block, the
+client tries to move them nearby, first backward and then sideways or in other
+directions. Grounded players need support at the destination, and occupied
+positions are avoided. If no suitable position is found within two blocks,
+the player returns to a safe spawn and receives a message.
 
 Each room is a persistent work. Owners can give it a name, create up to ten
 named backups, and restore one after confirming that participants' worlds will

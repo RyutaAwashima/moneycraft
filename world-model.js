@@ -61,6 +61,43 @@
       });
     })),
   ]));
+  const furnitureBoxes = [
+    [
+      { min: [0, 0.75, 0], max: [1, 0.875, 1] },
+      ...[0, 0.75].flatMap((x) => [0, 0.75].map((z) =>
+        ({ min: [x, 0, z], max: [x + 0.25, 0.75, z + 0.25] }))),
+    ],
+    [
+      { min: [0, 0.375, 0], max: [1, 0.5, 1] },
+      { min: [0, 0.5, 0.875], max: [1, 1, 1] },
+      ...[0, 0.75].flatMap((x) => [0, 0.75].map((z) =>
+        ({ min: [x, 0, z], max: [x + 0.25, 0.375, z + 0.25] }))),
+    ],
+    [{ min: [0, 0, 0], max: [1, 0.5, 1] }],
+    [
+      { min: [0, 0, 0], max: [0.125, 1, 1] },
+      { min: [0.875, 0, 0], max: [1, 1, 1] },
+      { min: [0.125, 0, 0], max: [0.875, 0.125, 1] },
+      { min: [0.125, 0.5, 0], max: [0.875, 0.625, 1] },
+      { min: [0.125, 0.875, 0], max: [0.875, 1, 1] },
+    ],
+    [
+      { min: [0, 0, 0], max: [0.125, 1, 1] },
+      { min: [0.875, 0, 0], max: [1, 1, 1] },
+      { min: [0.125, 0, 0], max: [0.875, 0.125, 1] },
+      { min: [0.125, 0.875, 0], max: [0.875, 1, 1] },
+      { min: [0.125, 0.125, 0.125], max: [0.875, 0.875, 1] },
+    ],
+  ];
+  const rotatedFurnitureBoxes = furnitureBoxes.map((boxes) => new Map(uprightOrientations.map((orientation) =>
+    [orientation, Object.freeze(boxes.map((box) => {
+      const a = rotatePoint(box.min, orientation);
+      const b = rotatePoint(box.max, orientation);
+      return Object.freeze({
+        min: Object.freeze(a.map((value, axis) => Math.min(value, b[axis]))),
+        max: Object.freeze(a.map((value, axis) => Math.max(value, b[axis]))),
+      });
+    }))])));
   const stairOutlines = new Map(stairOrientations.map((orientation) => {
     const profile = [[0, 0], [0.5, 0], [0.5, 0.5], [1, 0.5], [1, 1], [0, 1]];
     const sides = [0, 1].map((x) => profile.map(([y, z]) => rotatePoint([x, y, z], orientation)));
@@ -75,6 +112,29 @@
   const shapedStairOutlines = new Map();
   function containsPoint(boxes, point) {
     return boxes.some((box) => point.every((value, axis) => value > box.min[axis] && value < box.max[axis]));
+  }
+
+  function subtractBox(box, other) {
+    const min = box.min.map((value, axis) => Math.max(value, other.min[axis]));
+    const max = box.max.map((value, axis) => Math.min(value, other.max[axis]));
+    if (min.some((value, axis) => value >= max[axis])) return [box];
+    const result = [];
+    const remainder = { min: box.min.slice(), max: box.max.slice() };
+    for (let axis = 0; axis < 3; axis += 1) {
+      if (remainder.min[axis] < min[axis]) {
+        const part = { min: remainder.min.slice(), max: remainder.max.slice() };
+        part.max[axis] = min[axis];
+        result.push(part);
+        remainder.min[axis] = min[axis];
+      }
+      if (max[axis] < remainder.max[axis]) {
+        const part = { min: remainder.min.slice(), max: remainder.max.slice() };
+        part.min[axis] = max[axis];
+        result.push(part);
+        remainder.max[axis] = max[axis];
+      }
+    }
+    return result;
   }
 
   function outlineForBoxes(boxes) {
@@ -167,6 +227,11 @@
     { id: 21, name: "丸石ブロック", color: [0.47, 0.50, 0.48] },
     { id: 22, name: "濃い木の板材", color: [0.42, 0.28, 0.18] },
     { id: 23, name: "白いタイル", color: [0.88, 0.88, 0.83] },
+    { id: 24, name: "テーブル", color: [0.73, 0.53, 0.31], textureBlock: 6, orientationMode: "furniture" },
+    { id: 25, name: "椅子", color: [0.73, 0.53, 0.31], textureBlock: 6, orientationMode: "furniture" },
+    { id: 26, name: "ベッド", color: [0.72, 0.25, 0.24], orientationMode: "bed" },
+    { id: 27, name: "棚", color: [0.73, 0.53, 0.31], textureBlock: 6, orientationMode: "furniture" },
+    { id: 28, name: "本棚", color: [0.55, 0.37, 0.23], orientationMode: "furniture" },
   ].map((block) => Object.freeze({
     ...block, bounds: block.bounds ?? cubeBounds, renderLayer: block.renderLayer ?? "opaque",
     boxes: block.orientationMode === "horizontal" ? stairBoxes.get(0)
@@ -183,6 +248,8 @@
   function isBlockOrientation(block, orientation) {
     return Number.isInteger(orientation) && orientation >= 0 && orientation < ORIENTATION_COUNT
       && (blocks[block - 1]?.orientationMode !== "horizontal" || stairOrientations.includes(orientation))
+      && (blocks[block - 1]?.orientationMode !== "furniture" || uprightOrientations.includes(orientation))
+      && (blocks[block - 1]?.orientationMode !== "bed" || stairOrientations.includes(orientation))
       && (blocks[block - 1]?.orientationMode !== "slab" || orientation === 0 || orientation === UPPER_SLAB_ORIENTATION)
       && ((block !== 0 && blocks[block - 1]?.orientationMode !== "fixed") || orientation === 0);
   }
@@ -196,6 +263,11 @@
       const boxes = shapedStairBoxes.get(`${orientation}:${shape}`);
       if (!boxes) throw new RangeError("Invalid stair shape.");
       return boxes;
+    }
+    if (block >= 24 && block <= 28) {
+      const facing = orientations[orientation].z;
+      const upright = uprightOrientations.find((index) => dot(orientations[index].z, facing) === 1);
+      return rotatedFurnitureBoxes[block - 24].get(upright);
     }
     return blocks[block - 1].boxes;
   }
@@ -311,6 +383,25 @@
       return inBounds(x, y, z) ? orientationData[indexOf(x, y, z)] : 0;
     }
 
+    function linkedEdits(edit) {
+      const current = getBlock(edit.x, edit.y, edit.z);
+      if (edit.block !== 26 && !(edit.block === 0 && current === 26)) return [edit];
+      const orientation = edit.block === 26 ? edit.orientation : getOrientation(edit.x, edit.y, edit.z);
+      const axes = orientations[orientation];
+      if (!axes || (edit.block === 26 && axes.y[1] !== 1)) return null;
+      const sign = axes.y[1];
+      const x = edit.x + axes.z[0] * sign;
+      const z = edit.z + axes.z[2] * sign;
+      const companionOrientation = stairOrientations.find((index) =>
+        orientations[index].y[1] === -sign && dot(orientations[index].z, axes.z) === 1);
+      if (!inBounds(x, edit.y, z)) return null;
+      if (edit.block === 26 && getBlock(x, edit.y, z) !== 0) return null;
+      if (edit.block === 0 && (getBlock(x, edit.y, z) !== 26
+        || getOrientation(x, edit.y, z) !== companionOrientation)) return null;
+      return [edit, { x, y: edit.y, z, block: edit.block,
+        orientation: edit.block === 0 ? 0 : companionOrientation, expectedBlock: edit.block === 0 ? 26 : 0 }];
+    }
+
     function cellState(x, y, z, edit) {
       return edit && edit.x === x && edit.y === y && edit.z === z
         ? edit : { block: getBlock(x, y, z), orientation: getOrientation(x, y, z) };
@@ -358,15 +449,10 @@
         if (!inBounds(x, y, z)) continue;
         const before = getBoxes(x, y, z);
         const after = getBoxes(x, y, z, edit);
-        // All supported solids align to the half-cell grid; test only newly filled octants.
-        for (let dx = 0; dx < 2; dx += 1) for (let dy = 0; dy < 2; dy += 1) {
-          for (let dz = 0; dz < 2; dz += 1) {
-            const point = [dx, dy, dz].map((value) => value / 2 + 0.25);
-            if (!containsPoint(after, point) || containsPoint(before, point)) continue;
-            if ([x, y, z].every((value, axis) =>
-              value + point[axis] - 0.25 < max[axis] && value + point[axis] + 0.25 > min[axis])) return true;
-          }
-        }
+        let added = after;
+        for (const box of before) added = added.flatMap((part) => subtractBox(part, box));
+        if (added.some((box) => [x, y, z].every((value, axis) =>
+          value + box.min[axis] < max[axis] && value + box.max[axis] > min[axis]))) return true;
       }
       return false;
     }
@@ -540,6 +626,7 @@
       getBlock,
       setBlock,
       getOrientation,
+      linkedEdits,
       getStairShape,
       getBoxes,
       intersectsBox,

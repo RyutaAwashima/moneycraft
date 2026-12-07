@@ -277,7 +277,7 @@ function createGame({
     return true;
   };
   const selectBlock = (id) => {
-    const categories = [[1, 2, 3, 4, 5, 18, 19], [6, 7, 8, 20, 21, 22, 23], [17], [16], [9], [10, 11, 12, 13, 14, 15]];
+    const categories = [[1, 2, 3, 4, 5, 18, 19], [6, 7, 8, 20, 21, 22, 23], [17], [16], [9], [10, 11, 12, 13, 14, 15], [24, 25, 26, 27, 28]];
     input(window, "keydown", { code: `Digit${categories.findIndex((ids) => ids.includes(id)) + 1}` });
     input(window, "keydown", { code: "KeyR" });
     input(elements.get("#block-options").children[id - 1], "click");
@@ -1124,7 +1124,7 @@ test("main hand renders all materials with shared shapes, cropped UVs and glass 
       area += Math.hypot(a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]) / 2;
     }
-    assert.equal(area, block.id === 16 ? 4 : block.id === 17 ? 5.5 : 6);
+    if (block.id <= 23) assert.equal(area, block.id === 16 ? 4 : block.id === 17 ? 5.5 : 6);
     for (let index = 0; index < draw.uvs.length; index += 2) {
       const tile = Math.floor(draw.uvs[index] * 512 / 16);
       assert.ok(block.id === 1 ? [0, 1, game.worldApi.blocks.length].includes(tile)
@@ -1439,9 +1439,9 @@ test("sprint ignores late taps and autorepeat and clears with input cancellation
   }
 });
 
-test("six remembered categories expose all materials and only edited chunks are uploaded", () => {
+test("remembered categories expose all materials and only edited chunks are uploaded", () => {
   const game = createGame();
-  assert.equal(game.elements.get("#hotbar").children.length, 6);
+  assert.equal(game.elements.get("#hotbar").children.length, 7);
   assert.equal(game.elements.get("#block-options").children.length, game.worldApi.blocks.length);
   assert.equal(game.elements.get("#selected-block-name").textContent, "草ブロック");
   game.selectBlock(7);
@@ -1479,8 +1479,9 @@ test("colored walls retain textured previews and correct atlas UVs under the col
   const atlas = game.textureUploads[0];
   assert.equal(atlas.width, 512);
   assert.equal(atlas.height, 16);
-  assert.equal(game.texturePixels.length, (game.worldApi.blocks.length + 2) * 16 * 16);
-  assert.equal(game.previews.length, game.worldApi.blocks.length + 1);
+  assert.equal(game.texturePixels.length, (game.worldApi.blocks.length + 3) * 16 * 16);
+  assert.equal(game.previews.length, game.worldApi.blocks.reduce(
+    (count, block) => count + game.worldApi.getBlockBoxes(block.id).length, 0));
   for (let tile = 0; tile < 16; tile += 1) {
     assert.equal(game.previews[tile][0], atlas);
     assert.equal(game.previews[tile][1], tile * 16);
@@ -1533,12 +1534,13 @@ test("category numbers remember each confirmed block and unused numbers do not s
   const game = createGame();
   const hotbar = game.elements.get("#hotbar");
   assert.deepEqual(hotbar.children.map((button) => button.children[1].textContent),
-    ["自然・地形", "基本建材", "階段", "ハーフ", "窓・ガラス", "色付き"]);
+    ["自然・地形", "基本建材", "階段", "ハーフ", "窓・ガラス", "色付き", "家具"]);
   const allOptions = game.elements.get("#block-options").children;
   for (const [digit, name, ids] of [
     [1, "草ブロック", [1, 2, 3, 4, 5, 18, 19]], [2, "板材ブロック", [6, 7, 8, 20, 21, 22, 23]],
     [3, "板材の階段", [17]], [4, "板材ハーフブロック", [16]],
     [5, "窓ブロック", [9]], [6, "赤い壁ブロック", [10, 11, 12, 13, 14, 15]],
+    [7, "テーブル", [24, 25, 26, 27, 28]],
   ]) {
     input(game.window, "keydown", { code: `Digit${digit}` });
     assert.equal(game.elements.get("#selected-block-name").textContent, name);
@@ -1551,7 +1553,7 @@ test("category numbers remember each confirmed block and unused numbers do not s
   input(game.window, "keydown", { code: "Digit2" });
   assert.equal(game.elements.get("#selected-block-name").textContent, "レンガブロック");
   input(game.window, "keydown", { code: "Digit6" });
-  for (const code of ["Digit7", "Digit8", "Digit9"]) input(game.window, "keydown", { code });
+  for (const code of ["Digit8", "Digit9"]) input(game.window, "keydown", { code });
   assert.equal(game.elements.get("#selected-block-name").textContent, "紫の壁ブロック");
   assert.match(hotbar.children[1].attributes.get("aria-label"), /2: 基本建材 · レンガ/);
 });
@@ -1605,7 +1607,7 @@ test("wheel switches categories normally and candidates while open without doubl
   assert.equal(game.elements.get("#selected-block-name").textContent, "草ブロック");
   game.advance(140);
   input(canvas, "wheel", { deltaY: -120 });
-  assert.equal(game.elements.get("#selected-block-name").textContent, "赤い壁ブロック");
+  assert.equal(game.elements.get("#selected-block-name").textContent, "テーブル");
 });
 
 test("wheel ignores small movements until they accumulate and resets on reversal, idle or picker change", () => {
@@ -1619,12 +1621,13 @@ test("wheel ignores small movements until they accumulate and resets on reversal
   input(footer, "wheel", { deltaY: -24 });
   assert.equal(selected.textContent, "草ブロック");
   input(footer, "wheel", { deltaY: -1 });
-  assert.equal(selected.textContent, "赤い壁ブロック");
+  assert.equal(selected.textContent, "テーブル");
   game.advance(140);
   input(footer, "wheel", { deltaY: 39 });
   game.advance(301);
   input(footer, "wheel", { deltaY: 1 });
-  assert.equal(selected.textContent, "赤い壁ブロック");
+  assert.equal(selected.textContent, "テーブル");
+  input(game.window, "keydown", { code: "Digit6" });
   input(game.window, "keydown", { code: "KeyR" });
   input(footer, "wheel", { deltaY: 39 });
   assert.match(game.elements.get("#block-candidate").textContent, /赤い壁/);
@@ -2865,6 +2868,156 @@ test("shared edits never overwrite solo saves and leaving restores the original 
   assert.equal(game.saved.get("moneycraft-3d-world-v2"), saved);
 });
 
+test("shared beds appear and disappear as one revision and furniture can be selected", () => {
+  const game = createGame();
+  game.join();
+  game.selectBlock(26);
+  assert.match(game.elements.get("#block-picker-title").textContent, /家具/);
+  game.change(1, 24, 2, 24, 26);
+  assert.equal(game.model.getBlock(24, 2, 24), 26);
+  assert.equal(game.model.getBlock(24, 2, 25), 26);
+  game.change(2, 24, 2, 25, 0, 26);
+  assert.equal(game.model.getBlock(24, 2, 24), 0);
+  assert.equal(game.model.getBlock(24, 2, 25), 0);
+});
+
+test("placing a bed through the controls uses two cells and waits for shared confirmation", () => {
+  for (const shared of [false, true]) {
+    const seed = createGame();
+    const game = shared ? seed : createGame({ soloWorld: seed.roomWorld });
+    if (shared) game.join();
+    game.document.pointerLockElement = game.elements.get("#game");
+    input(game.window, "mousemove", { movementX: 0, movementY: 400 });
+    game.selectBlock(26);
+    let edit;
+    game.window.addEventListener("moneycraft:send-block-edit", (event) => { edit = event.detail; });
+    input(game.elements.get("#touch-place"), "pointerdown", { pointerId: 90, pointerType: "touch" });
+    input(game.elements.get("#touch-place"), "pointerup", { pointerId: 90 });
+    if (shared) {
+      assert.equal(edit.block, 26);
+      assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
+      game.change(1, edit.x, edit.y, edit.z, edit.block, 0, edit.requestId, edit.orientation);
+    }
+    const saved = shared ? game.model.serialize() : JSON.parse(game.saved.get("moneycraft-3d-world-v2")).world;
+    assert.equal(saved.blocks.filter((block) => block === 26).length, 2);
+  }
+});
+
+function movingSharedPlayer(flying = false) {
+  const game = createGame();
+  game.join();
+  if (flying) startFlying(game);
+  game.frame();
+  input(game.window, "keydown", { code: "KeyW" });
+  game.frame(20);
+  input(game.window, "keyup", { code: "KeyW" });
+  return game;
+}
+
+test("joining a room only publishes its final spawn when the old position overlaps", () => {
+  const game = createGame({ roomOptions: { width: 128, depth: 128, height: 20 } });
+  const before = game.state();
+  const { width, depth, blocks } = game.roomWorld;
+  blocks[(Math.floor(before.y) * depth + Math.floor(before.z)) * width + Math.floor(before.x)] = 6;
+  const published = [];
+  game.window.addEventListener("moneycraft:send-player-state", (event) => published.push(event.detail));
+  game.join();
+  assert.equal(published.length, 1);
+  assert.match(game.elements.get("#game-message").textContent, /共有ワールドで建築/);
+});
+
+test("a delayed shared placement pushes the player back without returning to spawn", () => {
+  const game = movingSharedPlayer();
+  const before = game.state();
+  let published;
+  game.window.addEventListener("moneycraft:send-player-state", (event) => { published = event.detail; });
+  game.emit("block-changed", {
+    revision: 1, x: Math.floor(before.x), y: Math.floor(before.y), z: Math.floor(before.z),
+    block: 6, orientation: 0, expectedBlock: 0, requestId: "remote-edit", playerId: "other",
+  });
+  assert.ok(published, "corrected position is sent immediately");
+  assert.equal(published.x, before.x);
+  assert.ok(published.z > before.z && published.z - before.z < 2);
+  assert.equal(published.y, before.y);
+  assert.equal(published.yaw, before.yaw);
+  assert.equal(published.locomotion, "grounded");
+  assert.match(game.elements.get("#game-message").textContent, /避けて移動/);
+});
+
+test("a blocked retreat uses a clear strafe and avoids another player", () => {
+  const game = movingSharedPlayer();
+  const before = game.state();
+  const x = Math.floor(before.x);
+  const y = Math.floor(before.y);
+  const z = Math.floor(before.z);
+  game.change(1, x, y, z + 1, 3);
+  game.emit("player-joined", { id: "other", displayName: "Other",
+    state: { x: before.x - 1, y: before.y, z: before.z, yaw: 0, pitch: 0, locomotion: "grounded" } });
+  game.change(2, x, y, z, 6);
+  const after = game.state();
+  assert.ok(after.x > before.x && after.x - before.x < 2);
+  assert.equal(after.z, before.z);
+  assert.equal(after.y, before.y);
+});
+
+test("a shared snapshot resolves overlaps without ending flight", () => {
+  const game = movingSharedPlayer(true);
+  const before = game.state();
+  const snapshot = game.model.serialize();
+  const x = Math.floor(before.x);
+  const y = Math.floor(before.y);
+  const z = Math.floor(before.z);
+  snapshot.blocks[(y * snapshot.depth + z) * snapshot.width + x] = 6;
+  game.emit("world-snapshot", { world: snapshot, revision: 1 });
+  const after = game.state();
+  assert.ok(after.z > before.z && after.z - before.z < 2);
+  assert.equal(after.y, before.y);
+  assert.equal(after.locomotion, "flying");
+  assert.equal(game.elements.get("#flight-status").hidden, false);
+});
+
+test("overlap recovery avoids pushing a grounded player off a ledge", () => {
+  const game = movingSharedPlayer();
+  const before = game.state();
+  const snapshot = game.model.serialize();
+  const x = Math.floor(before.x);
+  const y = Math.floor(before.y);
+  const z = Math.floor(before.z);
+  snapshot.blocks[(y * snapshot.depth + z) * snapshot.width + x] = 6;
+  snapshot.blocks[((y - 1) * snapshot.depth + z + 1) * snapshot.width + x] = 0;
+  game.emit("world-snapshot", { world: snapshot, revision: 1 });
+  const after = game.state();
+  assert.notEqual(after.x, before.x);
+  assert.equal(after.z, before.z);
+  assert.equal(after.y, before.y);
+});
+
+test("shared half-block overlaps are resolved without cancelling flight", () => {
+  const game = movingSharedPlayer(true);
+  const before = game.state();
+  game.change(1, Math.floor(before.x), Math.floor(before.y), Math.floor(before.z), 16);
+  const after = game.state();
+  assert.ok(after.z > before.z && after.z - before.z < 2);
+  assert.equal(after.y, before.y);
+  assert.equal(after.locomotion, "flying");
+});
+
+test("an enclosed player is returned to safety with a notification", () => {
+  const game = movingSharedPlayer();
+  const before = game.state();
+  const snapshot = game.model.serialize();
+  const x = Math.floor(before.x);
+  const y = Math.floor(before.y);
+  const z = Math.floor(before.z);
+  for (let dz = -1; dz <= 1; dz += 1) for (let dx = -1; dx <= 1; dx += 1) {
+    snapshot.blocks[(y * snapshot.depth + z + dz) * snapshot.width + x + dx] = 6;
+  }
+  game.emit("world-snapshot", { world: snapshot, revision: 1 });
+  const after = game.state();
+  assert.ok(Math.hypot(after.x - before.x, after.z - before.z) > 2);
+  assert.match(game.elements.get("#game-message").textContent, /安全な場所/);
+});
+
 test("missing revisions trigger one snapshot request and block edits until resynchronized", () => {
   const game = createGame();
   let requests = 0;
@@ -3145,7 +3298,7 @@ test("fullscreen supports native exit and page-filling fallback without hiding t
     await Promise.resolve();
     assert.equal(button.attributes.get("aria-pressed"), "true");
     assert.equal(card.classList.contains("is-expanded"), true);
-    assert.equal(game.elements.get("#hotbar").children.length, 6);
+    assert.equal(game.elements.get("#hotbar").children.length, 7);
     if (fullscreen === "native") await game.document.exitFullscreen();
     else input(game.window, "keydown", { code: "Escape" });
     assert.equal(button.attributes.get("aria-pressed"), "false");

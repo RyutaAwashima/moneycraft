@@ -98,7 +98,7 @@ function createClient({
     socket.dispatchEvent(event);
   };
   const welcome = () => message({
-    v: 14, type: "welcome", payload: {
+    v: 15, type: "welcome", payload: {
       roomCode: "ABCD23", player: { id: "self", displayName: "Builder", appearance: avatar.defaults },
       players: [], maxPlayers: 16, world: { version: 1 }, revision: 0,
     },
@@ -127,9 +127,9 @@ test("browser protocol and JSON failures close using permitted application codes
     [{ v: 10, type: "welcome" }, 4002],
     [{ v: 11, type: "welcome" }, 4002],
     [{ v: 12, type: "welcome" }, 4002],
-    [{ v: 13, type: "welcome" }, 4002],
-    [{ v: 14, type: "welcome", payload: {} }, 4002],
-    [{ v: 14, type: "player-state", payload: {} }, 4002],
+    [{ v: 14, type: "welcome" }, 4002],
+    [{ v: 15, type: "welcome", payload: {} }, 4002],
+    [{ v: 15, type: "player-state", payload: {} }, 4002],
     ["{invalid", 4007],
   ]) {
     const client = createClient();
@@ -145,17 +145,17 @@ test("motion state is forwarded unchanged and malformed motion is rejected in up
   client.welcome();
   client.socket.sent.length = 0;
   client.emit("send-player-state", state);
-  assert.deepEqual(client.socket.sent, [{ v: 14, type: "player-state", payload: state }]);
+  assert.deepEqual(client.socket.sent, [{ v: 15, type: "player-state", payload: state }]);
   let received;
   client.window.addEventListener("moneycraft:player-state", event => { received = event.detail.state; });
-  client.message({ v: 14, type: "player-state", payload: { playerId: "other", state } });
+  client.message({ v: 15, type: "player-state", payload: { playerId: "other", state } });
   assert.deepEqual({ ...received }, state);
   for (const type of ["player-state", "player-joined", "welcome"]) {
     const invalid = createClient();
     invalid.welcome();
     const player = { id: "other", displayName: "Other", appearance: invalid.avatar.defaults,
       state: { ...state, locomotion: "unknown" } };
-    invalid.message({ v: 14, type, payload: type === "player-state" ? { playerId: "other", state: player.state }
+    invalid.message({ v: 15, type, payload: type === "player-state" ? { playerId: "other", state: player.state }
       : type === "player-joined" ? player : {
         roomCode: "ABCD23", player: { ...player, id: "self", state: null },
         players: [player], maxPlayers: 16, world: {}, revision: 0,
@@ -169,7 +169,7 @@ test("saved appearance is sent once on entry, refreshed on return, and resent on
   const appearance = { ...client.avatar.defaults, hair: "long", hairColor: "rose" };
   client.saved.set(client.avatar.storageKey, JSON.stringify(appearance));
   client.welcome();
-  assert.deepEqual(client.socket.sent, [{ v: 14, type: "player-appearance", payload: appearance }]);
+  assert.deepEqual(client.socket.sent, [{ v: 15, type: "player-appearance", payload: appearance }]);
   client.window.dispatchEvent(new Event("focus"));
   client.window.dispatchEvent(new Event("pageshow"));
   assert.equal(client.socket.sent.length, 1);
@@ -223,18 +223,18 @@ test("appearance changes update roster metadata used to restore timed-out render
   const client = createClient();
   client.welcome();
   const appearance = JSON.parse(JSON.stringify(client.avatar.defaults));
-  client.message({ v: 14, type: "player-joined", payload: { id: "other", displayName: "Other", appearance } });
+  client.message({ v: 15, type: "player-joined", payload: { id: "other", displayName: "Other", appearance } });
   const changed = { ...appearance, hair: "buns" };
   let state;
   client.window.addEventListener("moneycraft:player-state", (event) => { state = event.detail; });
-  client.message({ v: 14, type: "player-appearance", payload: { playerId: "other", appearance: changed } });
-  client.message({ v: 14, type: "player-state", payload: {
+  client.message({ v: 15, type: "player-appearance", payload: { playerId: "other", appearance: changed } });
+  client.message({ v: 15, type: "player-state", payload: {
     playerId: "other", state: { x: 1, y: 1, z: 1, yaw: 0, pitch: 0, locomotion: "grounded" },
   } });
   assert.deepEqual(JSON.parse(JSON.stringify(state.appearance)), changed);
   assert.equal(state.displayName, "Other");
   assert.equal(client.socket.closeCode, undefined);
-  client.message({ v: 14, type: "player-appearance", payload: {
+  client.message({ v: 15, type: "player-appearance", payload: {
     playerId: "other", appearance: { ...changed, image: "invalid" },
   } });
   assert.equal(client.socket.closeCode, 4002);
@@ -245,7 +245,7 @@ test("invalid appearance in a welcome or join is explicitly rejected", () => {
     const client = createClient();
     client.welcome();
     const player = { id: "other", displayName: "Other", appearance: { ...client.avatar.defaults, style: "voxel" } };
-    client.message({ v: 14, type, payload: type === "welcome"
+    client.message({ v: 15, type, payload: type === "welcome"
       ? { roomCode: "ABCD23", player: { id: "self", displayName: "Builder", appearance: client.avatar.defaults },
         players: [player], maxPlayers: 16, world: {}, revision: 0 }
       : player });
@@ -314,7 +314,7 @@ test("room invitations contain only the room code and preserve the site path", (
   assert.match(image.src, /^data:image\/gif;base64,/);
   assert.match(image.alt, /ABCD23/);
   const original = image.src;
-  client.message({ v: 14, type: "player-joined",
+  client.message({ v: 15, type: "player-joined",
     payload: { id: "other", displayName: "Other", appearance: client.avatar.defaults } });
   assert.equal(image.src, original);
 });

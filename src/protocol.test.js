@@ -27,7 +27,7 @@ test("player states must be finite and inside world bounds", () => {
   assert.equal(isPlayerStatePayload({ ...valid, y: Number.NaN }), false);
   assert.equal(isPlayerStatePayload({ ...valid, pitch: 2, locomotion: "grounded" }), false);
   assert.equal(isPlayerStatePayload(null), false);
-  assert.equal(PROTOCOL_VERSION, 14);
+  assert.equal(PROTOCOL_VERSION, 15);
 });
 
 test("locomotion is a required finite state and pose data cannot enter position packets", () => {
@@ -62,12 +62,12 @@ test("block edits validate identifiers, bounds and compare-and-set operations", 
   assert.equal(isBlockEditPayload({ ...edit, block: 0, expectedBlock: 9 }), true);
   for (const invalid of [
     null, { ...edit, x: 128 }, { ...edit, y: -1 }, { ...edit, z: 1.5 },
-    { ...edit, block: 24 }, { ...edit, expectedBlock: 24 }, { ...edit, expectedBlock: 1 },
+    { ...edit, block: 29 }, { ...edit, expectedBlock: 29 }, { ...edit, expectedBlock: 1 },
     { ...edit, block: 0 }, { ...edit, orientation: -1 }, { ...edit, orientation: 24 },
     { ...edit, block: 0, orientation: 1 }, { ...edit, orientation: undefined },
     { ...edit, requestId: "" }, { ...edit, requestId: "x".repeat(65) },
   ]) assert.equal(isBlockEditPayload(invalid), false);
-  for (let block = 10; block <= 23; block += 1) {
+  for (let block = 10; block <= 28; block += 1) {
     assert.equal(isBlockEditPayload({ ...edit, block }), true);
     assert.equal(isBlockEditPayload({ ...edit, block: 0, expectedBlock: block }), true);
   }

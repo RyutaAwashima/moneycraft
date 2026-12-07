@@ -17,6 +17,50 @@ function createWorld(seed = 1234) {
   return createModel({ width: 12, depth: 12, height: 12, seed });
 }
 
+test("furniture uses oriented solid boxes and checks thin parts during placement", () => {
+  const api = context.MoneycraftWorld;
+  const world = createWorld();
+  for (let id = 24; id <= 28; id += 1) {
+    for (const orientation of api.uprightOrientations) {
+      assert.ok(api.getBlockBoxes(id, orientation).length > 0);
+      assert.equal(world.setBlock(5, 10, 5, id, orientation), true);
+      const restored = createWorld();
+      assert.equal(restored.load(world.serialize()), true);
+      assert.equal(restored.getOrientation(5, 10, 5), orientation);
+    }
+  }
+  world.setBlock(5, 10, 5, 0);
+  const edit = { x: 5, y: 10, z: 5, block: 24, orientation: 0 };
+  assert.equal(world.editIntersectsBox(edit, [5.02, 10.1, 5.02], [5.1, 10.2, 5.1]), true);
+  assert.equal(world.editIntersectsBox(edit, [5.4, 10.1, 5.4], [5.6, 10.2, 5.6]), false);
+  assert.equal(world.editIntersectsBox(edit, [5.4, 10.8, 5.4], [5.6, 10.9, 5.6]), true);
+});
+
+test("bed edits link both cells for all facings and reject blocked or broken pairs", () => {
+  const api = context.MoneycraftWorld;
+  for (const orientation of api.uprightOrientations) {
+    const world = createWorld();
+    const edit = { x: 5, y: 10, z: 5, block: 26, orientation, expectedBlock: 0 };
+    const changes = world.linkedEdits(edit);
+    assert.equal(changes.length, 2);
+    for (const change of changes) world.setBlock(change.x, change.y, change.z, change.block, change.orientation);
+    const head = changes[1];
+    const remove = world.linkedEdits({ ...head, block: 0, orientation: 0 });
+    assert.equal(remove.length, 2);
+    assert.equal(remove[1].x, edit.x);
+    assert.equal(remove[1].z, edit.z);
+    const restored = createWorld();
+    assert.equal(restored.load(world.serialize()), true);
+    assert.equal(restored.linkedEdits({ ...head, block: 0, orientation: 0 }).length, 2);
+    world.setBlock(head.x, head.y, head.z, 3);
+    assert.equal(world.linkedEdits({ ...edit, block: 0, orientation: 0 }), null);
+    world.setBlock(edit.x, edit.y, edit.z, 0);
+    assert.equal(world.linkedEdits(edit), null);
+  }
+  const world = createWorld();
+  assert.equal(world.linkedEdits({ x: 5, y: 10, z: 11, block: 26, orientation: 0 }), null);
+});
+
 test("same seed creates identical worlds", () => {
   assert.deepEqual(createWorld(10).serialize(), createWorld(10).serialize());
   assert.notDeepEqual(createWorld(10).serialize(), createWorld(11).serialize());
@@ -278,7 +322,7 @@ test("all materials round-trip while old five- and nine-block saves remain compa
   assert.deepEqual(restored.serialize(), world.serialize());
   assert.equal(nine.load(world.serialize()), false);
   assert.deepEqual(Array.from(context.MoneycraftWorld.blocks, (block) => block.id),
-    Array.from({ length: 23 }, (_, index) => index + 1));
+    Array.from({ length: 28 }, (_, index) => index + 1));
   assert.throws(() => createModel({ width: 1, depth: 1, height: 1, blockCount: 256 }), /positive integers/);
 });
 

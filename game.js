@@ -258,7 +258,7 @@
   const CONTINUOUS_EDIT_INTERVAL_MS = 200;
   const CONTINUOUS_EDIT_RETRY_MS = 50;
   const blocks = globalThis.MoneycraftWorld.blocks;
-  const { getBlockBounds, getBlockBoxes, getStairOutline, orientationFromFacing,
+  const { getBlockBoxes, getStairOutline, orientationFromFacing,
     slabOrientationForPlacement, canMergeSlab, upperSlabOrientation,
     stairShapes, shapeAffectedCells, isBlockOrientation } = globalThis.MoneycraftWorld;
   let worldModel = bossTest ? bossArena.createWorld()
@@ -295,6 +295,7 @@
     { normal: [0, 0, -1], neighbor: [0, 0, -1], light: 0.68, corners: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]] },
   ];
   let player = { x: 20.5, y: 0, z: 29.5, velocityY: 0, grounded: false, yaw: 0, pitch: -0.12 };
+  let lastHorizontalMovement = { x: 0, z: 0 };
   let stepViewOffset = 0;
   const STEP_VIEW_RESPONSE = 20;
   const remotePlayers = new Map();
@@ -307,6 +308,7 @@
     { id: "slabs", name: "ハーフ", blocks: [16] },
     { id: "glass", name: "窓・ガラス", blocks: [9] },
     { id: "colors", name: "色付き", blocks: [10, 11, 12, 13, 14, 15] },
+    { id: "furniture", name: "家具", blocks: [24, 25, 26, 27, 28] },
   ];
   const categorySelections = new Map(blockCategories.map((category) => [category.id, category.blocks[0]]));
   let selectedCategory = 0;
@@ -440,6 +442,7 @@
       throw new Error("Could not restore the solo world.");
     }
     player = { ...soloSnapshot.player };
+    lastHorizontalMovement = { x: 0, z: 0 };
     resetLocalAvatarMotion();
     stepViewOffset = 0;
     clearInput();
@@ -471,7 +474,7 @@
     emitWorldEvent("request-world", null);
   }
 
-  function receiveWorldSnapshot(event) {
+  function receiveWorldSnapshot(event, joining = false) {
     const snapshot = event.detail;
     if (roomMode === "solo") return;
     if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0
@@ -485,11 +488,16 @@
     awaitingSnapshot = false;
     clearPendingEdits();
     rebuildWorldMesh();
-    const { width, depth, height } = worldModel.dimensions;
-    if (player.x < PLAYER_RADIUS || player.x > width - PLAYER_RADIUS
-      || player.z < PLAYER_RADIUS || player.z > depth - PLAYER_RADIUS
-      || player.y < 0 || player.y > height + 10
-      || collidesAt(player.x, player.y, player.z)) moveToSafeSpawn();
+    if (!joining) {
+      const { width, depth, height } = worldModel.dimensions;
+      if (player.x < PLAYER_RADIUS || player.x > width - PLAYER_RADIUS
+        || player.z < PLAYER_RADIUS || player.z > depth - PLAYER_RADIUS
+        || player.y < 0 || player.y > height + 10) {
+        moveToSafeSpawn();
+      } else if (collidesAt(player.x, player.y, player.z)) {
+        resolvePlayerOverlap();
+      }
+    }
     saveState.textContent = "共有ワールドをサーバーに保存";
     return true;
   }
@@ -512,16 +520,21 @@
       requestWorldSnapshot();
       return;
     }
-    setBlock(edit.x, edit.y, edit.z, edit.block, edit.orientation);
+    const changes = worldModel.linkedEdits(edit);
+    if (!changes) {
+      requestWorldSnapshot();
+      return;
+    }
+    for (const change of changes) setBlock(change.x, change.y, change.z, change.block, change.orientation);
     worldRevision = edit.revision;
-    updateWorldMesh(edit.x, edit.y, edit.z);
+    for (const change of changes) updateWorldMesh(change.x, change.y, change.z);
     if (pendingEdits.has(edit.requestId)) {
       window.clearTimeout(pendingEdits.get(edit.requestId));
       pendingEdits.delete(edit.requestId);
       message.textContent = edit.block === 0 ? "ブロックを掘りました" : `${blocks[edit.block - 1].name}を置きました`;
       playBlockSound(edit.block);
     }
-    if (collidesAt(player.x, player.y, player.z)) moveToSafeSpawn();
+    if (collidesAt(player.x, player.y, player.z)) resolvePlayerOverlap();
     saveState.textContent = "共有ワールドをサーバーに保存";
   }
 
@@ -555,9 +568,14 @@
       message.textContent = "共有ワールドの読み込み完了を待ってください";
       return false;
     }
-    if (worldModel.editIntersectsBox({ x, y, z, block, orientation },
+    const changes = worldModel.linkedEdits({ x, y, z, block, orientation });
+    if (!changes) {
+      message.textContent = "家具を置くための空間がないか、家具の状態が不正です";
+      return false;
+    }
+    if (changes.some((edit) => worldModel.editIntersectsBox(edit,
       [player.x - PLAYER_RADIUS, player.y, player.z - PLAYER_RADIUS],
-      [player.x + PLAYER_RADIUS, player.y + PLAYER_HEIGHT, player.z + PLAYER_RADIUS])) {
+      [player.x + PLAYER_RADIUS, player.y + PLAYER_HEIGHT, player.z + PLAYER_RADIUS]))) {
       message.textContent = "形が変わる場所にプレイヤーがいるため変更できません";
       return false;
     }
@@ -577,8 +595,8 @@
       });
       return true;
     }
-    setBlock(x, y, z, block, orientation);
-    updateWorldMesh(x, y, z);
+    for (const change of changes) setBlock(change.x, change.y, change.z, change.block, change.orientation);
+    for (const change of changes) updateWorldMesh(change.x, change.y, change.z);
     saveGame();
     playBlockSound(block);
     message.textContent = block === 0 ? "ブロックを掘りました" : `${blocks[block - 1].name}を置きました`;
@@ -677,13 +695,14 @@
 
   function initializeTextures() {
     atlasCanvas = document.createElement("canvas");
-    atlasCanvas.width = 2 ** Math.ceil(Math.log2((blocks.length + 2) * 16));
+    atlasCanvas.width = 2 ** Math.ceil(Math.log2((blocks.length + 3) * 16));
     atlasCanvas.height = 16;
     const context = atlasCanvas.getContext("2d");
     if (!context) throw new Error("Could not create block texture canvas.");
-    for (let tile = 0; tile < blocks.length + 2; tile += 1) {
+    for (let tile = 0; tile < blocks.length + 3; tile += 1) {
       const material = tile < blocks.length ? blocks[tile] : null;
-      const id = material ? material.textureBlock ?? material.id : tile === blocks.length ? 2 : 4;
+      const id = material ? material.textureBlock ?? material.id : tile === blocks.length ? 2
+        : tile === blocks.length + 1 ? 4 : 26;
       const base = blocks[id - 1].color.map((channel) => Math.round(channel * 255));
       for (let y = 0; y < 16; y += 1) {
         for (let x = 0; x < 16; x += 1) {
@@ -724,6 +743,11 @@
             color = [63, 39, 24];
           }
           if (id === 23 && (x % 8 === 0 || y % 8 === 0)) color = [158, 163, 157];
+          if (id === 26 && tile === blocks.length + 2 && y < 5 && x > 1 && x < 14) color = [238, 230, 214];
+          if (id === 28) {
+            if (y % 6 === 0) color = [94, 58, 31];
+            else color = [[155, 67, 55], [72, 108, 136], [202, 160, 76], [81, 126, 85]][Math.floor(x / 3) % 4];
+          }
           if (tile === blocks.length && y < 3 + x % 2) color = blocks[0].color.map((channel) => channel * 255 + noise);
           if (tile === blocks.length + 1) {
             const ring = Math.floor(Math.hypot(x - 7.5, y - 7.5)) % 3 === 0 ? -28 : 12;
@@ -769,6 +793,7 @@
       player.z = candidate.z;
       player.velocityY = 0;
       player.grounded = true;
+      lastHorizontalMovement = { x: 0, z: 0 };
       setFlying(false);
       resetLocalAvatarMotion();
       clearInput();
@@ -950,6 +975,7 @@
     if (block === 1) tile = face.normal[1] === 1 ? 0 : face.normal[1] === -1 ? 1 : blocks.length;
     if (block === 4 && Math.abs(face.normal.reduce((sum, value, index) =>
       sum + value * axis[index], 0)) === 1) tile = blocks.length + 1;
+    if (block === 26 && axis[1] < 0) tile = blocks.length + 2;
     const faceUv = [[0, 1], [0, 0], [1, 0], [1, 1]];
     for (const cornerIndex of [0, 1, 2, 0, 2, 3]) {
       const corner = face.corners[cornerIndex].map((value, dimension) =>
@@ -1019,9 +1045,10 @@
       const context = swatch.getContext("2d");
       if (!context) throw new Error("Could not create a block preview.");
       for (const box of getBlockBoxes(block.id)) {
-        const left = box.min[2] * 16;
+        const horizontalAxis = block.id === 27 || block.id === 28 ? 0 : 2;
+        const left = box.min[horizontalAxis] * 16;
         const top = (1 - box.max[1]) * 16;
-        const width = (box.max[2] - box.min[2]) * 16;
+        const width = (box.max[horizontalAxis] - box.min[horizontalAxis]) * 16;
         const height = (box.max[1] - box.min[1]) * 16;
         context.drawImage(atlasCanvas, index * 16 + left, top, width, height, left, top, width, height);
       }
@@ -1105,8 +1132,11 @@
         || typeof settings.selections !== "object") throw new Error("Invalid block selection settings.");
       const index = blockCategories.findIndex((category) => category.id === settings.category);
       if (index < 0 || blockCategories.some((category) =>
-        !category.blocks.includes(settings.selections[category.id]))) throw new Error("Invalid block selection category.");
-      for (const category of blockCategories) categorySelections.set(category.id, settings.selections[category.id]);
+        !(category.id === "furniture" && settings.selections[category.id] === undefined)
+        && !category.blocks.includes(settings.selections[category.id]))) throw new Error("Invalid block selection category.");
+      for (const category of blockCategories) {
+        if (settings.selections[category.id] !== undefined) categorySelections.set(category.id, settings.selections[category.id]);
+      }
       selectedCategory = index;
       selectedBlock = categorySelections.get(blockCategories[index].id);
       candidateBlock = selectedBlock;
@@ -1411,25 +1441,25 @@
       gl.depthRange(0, 1);
       return;
     }
-    const bounds = getBlockBounds(getBlock(target.x, target.y, target.z),
-      worldModel.getOrientation(target.x, target.y, target.z));
-    const left = target.x + bounds.min[0] - 0.003;
-    const bottom = target.y + bounds.min[1] - 0.003;
-    const back = target.z + bounds.min[2] - 0.003;
-    const right = target.x + bounds.max[0] + 0.003;
-    const top = target.y + bounds.max[1] + 0.003;
-    const front = target.z + bounds.max[2] + 0.003;
-    const corners = [
-      [left, bottom, back], [right, bottom, back], [right, top, back], [left, top, back],
-      [left, bottom, front], [right, bottom, front], [right, top, front], [left, top, front],
-    ];
-    let offset = 0;
-    for (const [start, end] of TARGET_OUTLINE_EDGES) {
-      targetPositions.set(corners[start], offset);
-      targetPositions.set(corners[end], offset + 3);
-      offset += 6;
+    for (const bounds of worldModel.getBoxes(target.x, target.y, target.z)) {
+      const left = target.x + bounds.min[0] - 0.003;
+      const bottom = target.y + bounds.min[1] - 0.003;
+      const back = target.z + bounds.min[2] - 0.003;
+      const right = target.x + bounds.max[0] + 0.003;
+      const top = target.y + bounds.max[1] + 0.003;
+      const front = target.z + bounds.max[2] + 0.003;
+      const corners = [
+        [left, bottom, back], [right, bottom, back], [right, top, back], [left, top, back],
+        [left, bottom, front], [right, bottom, front], [right, top, front], [left, top, front],
+      ];
+      let offset = 0;
+      for (const [start, end] of TARGET_OUTLINE_EDGES) {
+        targetPositions.set(corners[start], offset);
+        targetPositions.set(corners[end], offset + 3);
+        offset += 6;
+      }
+      drawTargetOutline(targetPositions, targetColors);
     }
-    drawTargetOutline(targetPositions, targetColors);
   }
 
   function drawTargetOutline(positions, colors) {
@@ -1527,7 +1557,7 @@
     const room = event.detail;
     if (!room || typeof room.player?.id !== "string" || !Array.isArray(room.players)) return;
     if (roomMode === "solo") enterRoom();
-    if (!receiveWorldSnapshot({ detail: room })) return;
+    if (!receiveWorldSnapshot({ detail: room }, true)) return;
     roomMode = "shared";
     document.querySelector("#world-mode").textContent = `共同建築 · ${room.roomCode}`;
     clearRemotePlayers();
@@ -1736,7 +1766,7 @@
     drawArrays(gl.TRIANGLES, 0, positions.length / 3);
   }
 
-  function collidesAt(x, feetY, z) {
+  function collidesAt(x, feetY, z, ignoredCells = null, overlappingCells = null) {
     const min = [x - PLAYER_RADIUS, feetY + 0.0001, z - PLAYER_RADIUS];
     const max = [x + PLAYER_RADIUS, feetY + PLAYER_HEIGHT - 0.04, z + PLAYER_RADIUS];
     const minX = Math.floor(x - PLAYER_RADIUS);
@@ -1748,11 +1778,47 @@
     for (let y = minY; y <= maxY; y += 1) {
       for (let cellZ = minZ; cellZ <= maxZ; cellZ += 1) {
         for (let cellX = minX; cellX <= maxX; cellX += 1) {
-          if (worldModel.intersectsBox(cellX, y, cellZ, min, max)) return true;
+          if (ignoredCells?.has(`${cellX},${y},${cellZ}`)) continue;
+          if (!worldModel.intersectsBox(cellX, y, cellZ, min, max)) continue;
+          if (!overlappingCells) return true;
+          overlappingCells.add(`${cellX},${y},${cellZ}`);
         }
       }
     }
-    return false;
+    return overlappingCells !== null && overlappingCells.size > 0;
+  }
+
+  function resolvePlayerOverlap() {
+    const overlappingCells = new Set();
+    if (!collidesAt(player.x, player.y, player.z, null, overlappingCells)) return;
+    const movementLength = Math.hypot(lastHorizontalMovement.x, lastHorizontalMovement.z);
+    const back = movementLength > 0
+      ? [-lastHorizontalMovement.x / movementLength, -lastHorizontalMovement.z / movementLength]
+      : [-Math.sin(player.yaw), Math.cos(player.yaw)];
+    const directions = [back, [-back[1], back[0]], [back[1], -back[0]],
+      [-back[0], -back[1]], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    const { width, depth } = worldModel.dimensions;
+    for (const [dx, dz] of directions) {
+      for (let step = 1; step <= 80; step += 1) {
+        const x = player.x + dx * step / 40;
+        const z = player.z + dz * step / 40;
+        if (x < PLAYER_RADIUS || x > width - PLAYER_RADIUS || z < PLAYER_RADIUS || z > depth - PLAYER_RADIUS
+          || collidesAt(x, player.y, z, overlappingCells)) break;
+        if (collidesAt(x, player.y, z)) continue;
+        const occupied = [...remotePlayers.values()].some((remote) => [remote.state, remote.target].some((other) =>
+          other && Math.abs(x - other.x) < PLAYER_RADIUS * 2 && Math.abs(z - other.z) < PLAYER_RADIUS * 2
+          && player.y < other.y + PLAYER_HEIGHT && player.y + PLAYER_HEIGHT > other.y));
+        if (occupied || (player.grounded && findSupportY(x, z, player.y, player.y - 0.1) < player.y - 0.0001)) break;
+        player.x = x;
+        player.z = z;
+        message.textContent = "周囲の建築を避けて移動しました";
+        sendCurrentPlayerState();
+        return;
+      }
+    }
+    moveToSafeSpawn();
+    message.textContent = "安全な場所に戻りました";
+    sendCurrentPlayerState();
   }
 
   function findSupportY(x, z, fromY, toY) {
@@ -1897,10 +1963,15 @@
     const stepX = (Math.sin(player.yaw) * forwardInput + Math.cos(player.yaw) * sideInput) / length * speed * dt;
     const stepZ = (-Math.cos(player.yaw) * forwardInput + Math.sin(player.yaw) * sideInput) / length * speed * dt;
 
+    const previousX = player.x;
+    const previousZ = player.z;
     const nextX = Math.max(PLAYER_RADIUS, Math.min(width - PLAYER_RADIUS, player.x + stepX));
     moveHorizontally(nextX, player.z);
     const nextZ = Math.max(PLAYER_RADIUS, Math.min(depth - PLAYER_RADIUS, player.z + stepZ));
     moveHorizontally(player.x, nextZ);
+    if (player.x !== previousX || player.z !== previousZ) {
+      lastHorizontalMovement = { x: player.x - previousX, z: player.z - previousZ };
+    }
 
     if (player.flying) {
       const up = keys.has("Space") || [...heldTouchActions.values()].includes("up");
@@ -2037,6 +2108,7 @@
       ? worldModel.orientationFromNormal(target.normal)
       : block.orientationMode === "horizontal" ? orientationFromFacing(viewDirection(),
         slabOrientationForPlacement(target.normal, hitY) === upperSlabOrientation)
+        : ["furniture", "bed"].includes(block.orientationMode) ? orientationFromFacing(viewDirection())
         : block.orientationMode === "slab" ? slabOrientationForPlacement(target.normal, hitY) : 0;
     if (orientation === null) {
       message.textContent = "ブロックの向きを決められませんでした";

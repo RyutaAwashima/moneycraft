@@ -721,11 +721,11 @@ export class Room {
     }
   }
 
-  async writeWorldSnapshot(transaction, snapshot, editedIndex = null) {
+  async writeWorldSnapshot(transaction, snapshot, editedIndices = null) {
     const { blocks, orientations, ...metadata } = snapshot.world;
     const partCount = Math.ceil(blocks.length / WORLD_PART_SIZE);
-    const indices = editedIndex === null ? Array.from({ length: partCount }, (_, index) => index)
-      : [Math.floor(editedIndex / WORLD_PART_SIZE)];
+    const indices = editedIndices === null ? Array.from({ length: partCount }, (_, index) => index)
+      : [...new Set(editedIndices.map((index) => Math.floor(index / WORLD_PART_SIZE)))];
     for (const index of indices) {
       await transaction.put(`world-part-${index}`, Uint8Array.from(blocks.slice(index * WORLD_PART_SIZE, (index + 1) * WORLD_PART_SIZE)));
       await transaction.put(`world-orientation-part-${index}`,
@@ -734,10 +734,10 @@ export class Room {
     await transaction.put("world", { storageVersion: 2, world: metadata, revision: snapshot.revision, partCount });
   }
 
-  async saveWorldSnapshot(snapshot, editedIndex = null) {
+  async saveWorldSnapshot(snapshot, editedIndices = null) {
     const previous = await this.ctx.storage.get("world");
     await this.ctx.storage.transaction((transaction) =>
-      this.writeWorldSnapshot(transaction, snapshot, previous?.storageVersion === 2 ? editedIndex : null));
+      this.writeWorldSnapshot(transaction, snapshot, previous?.storageVersion === 2 ? editedIndices : null));
   }
 
   createDisplayName(sockets) {
@@ -929,16 +929,23 @@ export class Room {
     if (model.getBlock(edit.x, edit.y, edit.z) !== edit.expectedBlock) return reject("edit_conflict");
     if (edit.block === 6 && edit.expectedBlock === 16
       && model.getOrientation(edit.x, edit.y, edit.z) !== edit.expectedOrientation) return reject("edit_conflict");
+    const changes = model.linkedEdits(edit);
+    if (!changes) return reject("edit_conflict");
+    if (changes.some((change) => Math.hypot(change.x + 0.5 - state.x, change.y + 0.5 - (state.y + 1.7 * 0.88),
+      change.z + 0.5 - state.z) > BLOCK_REACH + Math.sqrt(3) / 2)) return reject("out_of_reach");
     if (this.listPlayers().some(({ state: other }) => other
-      && model.editIntersectsBox(edit,
+      && changes.some((change) => model.editIntersectsBox(change,
         [other.x - 0.28, other.y, other.z - 0.28],
-        [other.x + 0.28, other.y + 1.7, other.z + 0.28]))) return reject("player_in_block");
-    if (!model.setBlock(edit.x, edit.y, edit.z, edit.block, edit.orientation)) {
-      throw new Error("Validated edit could not be applied.");
+        [other.x + 0.28, other.y + 1.7, other.z + 0.28])))) return reject("player_in_block");
+    for (const change of changes) {
+      if (!model.setBlock(change.x, change.y, change.z, change.block, change.orientation)) {
+        throw new Error("Validated edit could not be applied.");
+      }
     }
     const revision = snapshot.revision + 1;
-    const editedIndex = (edit.y * snapshot.world.depth + edit.z) * snapshot.world.width + edit.x;
-    await this.saveWorldSnapshot({ world: model.serialize(), revision }, editedIndex);
+    const editedIndices = changes.map((change) =>
+      (change.y * snapshot.world.depth + change.z) * snapshot.world.width + change.x);
+    await this.saveWorldSnapshot({ world: model.serialize(), revision }, editedIndices);
     this.broadcast({
       v: PROTOCOL_VERSION, type: "block-changed",
       payload: { ...edit, revision, playerId: player.id },

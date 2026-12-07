@@ -73,6 +73,58 @@ function send(room, socket, type, payload) {
 
 const placement = { requestId: "edit-1", x: 12, y: 16, z: 10, block: 7, orientation: 0, expectedBlock: 0 };
 
+test("two-cell beds persist atomically across storage parts and mine from either end", async () => {
+  const { ctx, room } = await setupRoom();
+  const one = addPlayer(ctx, "one", { x: 10.5, y: 16, z: 63.5, yaw: 0, pitch: 0, locomotion: "grounded" });
+  const edit = { ...placement, x: 12, z: 63, block: 26 };
+  await send(room, one, "block-edit", edit);
+  assert.equal(one.messages.at(-1).type, "block-changed");
+  assert.equal(one.messages.at(-1).payload.revision, 1);
+  const persisted = await new Room(ctx).getWorldSnapshot(123);
+  const model = globalThis.MoneycraftWorld.createModel(WORLD_DIMENSIONS);
+  assert.equal(model.load(persisted.world), true);
+  assert.equal(model.getBlock(12, 16, 63), 26);
+  assert.equal(model.getBlock(12, 16, 64), 26);
+  await send(room, one, "block-edit", { ...edit, requestId: "mine-bed", z: 64, block: 0, expectedBlock: 26 });
+  const removed = await new Room(ctx).getWorldSnapshot(123);
+  assert.equal(removed.revision, 2);
+  assert.equal(model.load(removed.world), true);
+  assert.equal(model.getBlock(12, 16, 63), 0);
+  assert.equal(model.getBlock(12, 16, 64), 0);
+});
+
+test("bed placement rejects an occupied second cell or player without changing the world", async () => {
+  const { ctx, room } = await setupRoom();
+  const one = addPlayer(ctx);
+  const other = addPlayer(ctx, "other", { x: 12.5, y: 16, z: 11.5, yaw: 0, pitch: 0, locomotion: "grounded" });
+  const bed = { ...placement, block: 26 };
+  const before = await room.getWorldSnapshot(123);
+  await send(room, one, "block-edit", bed);
+  assert.equal(one.messages.at(-1).payload.code, "player_in_block");
+  assert.deepEqual(await room.getWorldSnapshot(123), before);
+  other.close(1000);
+  await send(room, one, "block-edit", { ...placement, requestId: "obstacle", z: 11 });
+  const blocked = await room.getWorldSnapshot(123);
+  await send(room, one, "block-edit", { ...bed, requestId: "blocked-bed" });
+  assert.equal(one.messages.at(-1).payload.code, "edit_conflict");
+  assert.deepEqual(await room.getWorldSnapshot(123), blocked);
+});
+
+test("overlapping simultaneous bed placements commit only one complete bed", async () => {
+  const { ctx, room } = await setupRoom();
+  const one = addPlayer(ctx, "one", { x: 10.5, y: 16, z: 63.5, yaw: 0, pitch: 0, locomotion: "grounded" });
+  const two = addPlayer(ctx, "two", { x: 10.5, y: 16, z: 64.5, yaw: 0, pitch: 0, locomotion: "grounded" });
+  await Promise.all([
+    send(room, one, "block-edit", { ...placement, requestId: "bed-one", z: 63, block: 26 }),
+    send(room, two, "block-edit", { ...placement, requestId: "bed-two", z: 64, block: 26 }),
+  ]);
+  const snapshot = await new Room(ctx).getWorldSnapshot(123);
+  assert.equal(snapshot.revision, 1);
+  assert.equal(snapshot.world.blocks.filter((block) => block === 26).length, 2);
+  assert.ok([one, two].some((socket) => socket.messages.some((message) =>
+    message.type === "edit-rejected" && message.payload.code === "edit_conflict")));
+});
+
 test("validated locomotion broadcasts, survives hibernation and rejects invalid or old state packets", async () => {
   const { ctx, room } = await setupRoom();
   const one = addPlayer(ctx);
@@ -335,10 +387,11 @@ test("log orientation synchronizes and survives room restart and backup restorat
 test("old protocol edits cannot introduce materials into an incompatible client session", async () => {
   const { ctx, room } = await setupRoom();
   const socket = addPlayer(ctx);
-  for (const v of [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
+  for (const v of [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
     await room.webSocketMessage(socket, JSON.stringify({
       v, type: "block-edit", payload: { ...placement, block: 23 },
     }));
+    assert.equal(socket.messages.at(-1).payload.code, "invalid_message");
   }
   assert.equal(socket.messages.at(-1).v, PROTOCOL_VERSION);
   assert.equal(socket.messages.at(-1).payload.code, "invalid_message");
@@ -588,7 +641,7 @@ test("derived corners synchronize without secondary edits and survive restart, r
 test("invalid, distant and player-overlapping edits cannot mutate the world", async () => {
   const { ctx, room } = await setupRoom();
   const socket = addPlayer(ctx);
-  await send(room, socket, "block-edit", { ...placement, block: 24 });
+  await send(room, socket, "block-edit", { ...placement, block: 29 });
   assert.equal(socket.messages.at(-1).payload.code, "invalid_message");
   await send(room, socket, "block-edit", { ...placement, x: 30 });
   assert.equal(socket.messages.at(-1).payload.code, "out_of_reach");

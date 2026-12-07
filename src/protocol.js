@@ -1,7 +1,7 @@
 import "../world-model.js";
 import "../avatar-model.js";
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 export const isPlayerAppearancePayload = globalThis.MoneycraftAvatar.isAppearance;
 export const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 export const MAX_PLAYERS_PER_ROOM = 16;
@@ -21,6 +21,7 @@ export function isBlockEditPayload(payload, dimensions = WORLD_DIMENSIONS) {
     && Number.isInteger(payload.z) && payload.z >= 0 && payload.z < dimensions.depth
     && Number.isInteger(payload.block) && payload.block >= 0 && payload.block <= MAX_BLOCK_ID
     && globalThis.MoneycraftWorld.isBlockOrientation(payload.block, payload.orientation)
+    && (payload.block !== 26 || globalThis.MoneycraftWorld.uprightOrientations.includes(payload.orientation))
     && Number.isInteger(payload.expectedBlock) && payload.expectedBlock >= 0 && payload.expectedBlock <= MAX_BLOCK_ID
     && ((payload.block === 0 && payload.expectedBlock > 0)
       || (payload.block > 0 && payload.expectedBlock === 0)

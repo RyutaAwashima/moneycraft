@@ -61,7 +61,7 @@
   let currentWorkName = "新しい作品";
   let currentBackups = [];
   let activePlayerCount = 0;
-  const PROTOCOL_VERSION = 14;
+  const PROTOCOL_VERSION = 15;
   const players = new Map();
   const avatar = globalThis.MoneycraftAvatar;
   const avatarSharingStatus = document.querySelector("#avatar-sharing-status");
