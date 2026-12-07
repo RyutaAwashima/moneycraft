@@ -232,8 +232,11 @@
   }
 
   const SAVE_KEY = "moneycraft-3d-world-v2";
+  const SAVE_POSITION_KEY = "moneycraft-3d-player-position-v1";
   const AUDIO_SETTINGS_KEY = "moneycraft-audio-settings-v1";
   const BLOCK_SELECTION_KEY = "moneycraft-block-selection-v1";
+  const SAVE_DEBOUNCE_MS = 300;
+  const SAVE_MAX_WAIT_MS = 1500;
   const AMBIENT_CHIRP_INTERVAL_MS = 15000;
   const FRAME_SAMPLE_CAPACITY = 120;
   const PLAYER_HEIGHT = 1.7;
@@ -358,6 +361,8 @@
   }
   let lastTime = 0;
   let saveTimer = 0;
+  let saveDebounceTimer = 0;
+  let saveMaxTimer = 0;
   let debugTimer = 0;
   let remoteRenderTime = 0;
   let pointerLockPending = false;
@@ -413,13 +418,45 @@
 
   function clearPendingEdits() {
     window.clearTimeout(snapshotTimer);
-    for (const timer of pendingEdits.values()) window.clearTimeout(timer);
+    for (const pending of pendingEdits.values()) window.clearTimeout(pending.timer);
     pendingEdits.clear();
+  }
+
+  function clearPendingEdit(requestId) {
+    const pending = pendingEdits.get(requestId);
+    if (!pending) return null;
+    window.clearTimeout(pending.timer);
+    pendingEdits.delete(requestId);
+    return pending;
+  }
+
+  function applyWorldChanges(changes) {
+    for (const change of changes) {
+      if (!setBlock(change.x, change.y, change.z, change.block, change.orientation)) {
+        throw new Error("Validated world edit could not be applied.");
+      }
+    }
+    for (const change of changes) updateWorldMesh(change.x, change.y, change.z);
+  }
+
+  function rollbackPendingEdit(pending) {
+    if (!pending.optimisticApplied) return;
+    applyWorldChanges(pending.previousChanges);
+    pending.optimisticApplied = false;
+  }
+
+  function rollbackPendingEdits() {
+    for (const pending of [...pendingEdits.values()].reverse()) rollbackPendingEdit(pending);
+  }
+
+  function matchesPendingEdit(edit, pending) {
+    return ["x", "y", "z", "block", "orientation", "expectedBlock", "expectedOrientation"]
+      .every((key) => edit[key] === pending.edit[key]);
   }
 
   function enterRoom() {
     if (roomMode === "solo") {
-      saveGame();
+      saveGame(true);
       soloSnapshot = { world: worldModel.serialize(), player: { ...player } };
     }
     clearInput();
@@ -451,6 +488,7 @@
     roomMode = "solo";
     resetButton.disabled = false;
     rebuildWorldMesh();
+    saveGame(true);
     saveState.textContent = "このブラウザーに自動保存";
     message.textContent = "元のひとり用ワールドに戻りました";
     document.querySelector("#world-mode").textContent = "ひとりで遊ぶワールド";
@@ -464,6 +502,7 @@
   function requestWorldSnapshot() {
     if (roomMode !== "shared" || awaitingSnapshot) return;
     stopBlockAction();
+    rollbackPendingEdits();
     awaitingSnapshot = true;
     clearPendingEdits();
     saveState.textContent = "共有ワールドを再同期中";
@@ -513,6 +552,21 @@
       invalidWorldMessage();
       return;
     }
+    const pending = pendingEdits.get(edit.requestId);
+    if (pending) {
+      if (awaitingSnapshot || edit.revision !== worldRevision + 1
+        || !pending.optimisticApplied || !matchesPendingEdit(edit, pending)) {
+        requestWorldSnapshot();
+        return;
+      }
+      clearPendingEdit(edit.requestId);
+      worldRevision = edit.revision;
+      message.textContent = edit.block === 0 ? "ブロックを掘りました" : `${blocks[edit.block - 1].name}を置きました`;
+      playBlockSound(edit.block);
+      if (collidesAt(player.x, player.y, player.z)) resolvePlayerOverlap();
+      saveState.textContent = "共有ワールドをサーバーに保存";
+      return;
+    }
     if (awaitingSnapshot || edit.revision <= worldRevision) return;
     if (edit.revision !== worldRevision + 1 || getBlock(edit.x, edit.y, edit.z) !== edit.expectedBlock
       || (edit.block === 6 && edit.expectedBlock === 16
@@ -528,12 +582,6 @@
     for (const change of changes) setBlock(change.x, change.y, change.z, change.block, change.orientation);
     worldRevision = edit.revision;
     for (const change of changes) updateWorldMesh(change.x, change.y, change.z);
-    if (pendingEdits.has(edit.requestId)) {
-      window.clearTimeout(pendingEdits.get(edit.requestId));
-      pendingEdits.delete(edit.requestId);
-      message.textContent = edit.block === 0 ? "ブロックを掘りました" : `${blocks[edit.block - 1].name}を置きました`;
-      playBlockSound(edit.block);
-    }
     if (collidesAt(player.x, player.y, player.z)) resolvePlayerOverlap();
     saveState.textContent = "共有ワールドをサーバーに保存";
   }
@@ -545,8 +593,8 @@
       invalidWorldMessage();
       return;
     }
-    window.clearTimeout(pendingEdits.get(rejection.requestId));
-    pendingEdits.delete(rejection.requestId);
+    const pending = clearPendingEdit(rejection.requestId);
+    if (pending) rollbackPendingEdit(pending);
     stopBlockAction();
     const reasons = {
       rate_limited: "操作が速すぎます。少し待ってください",
@@ -582,17 +630,29 @@
     prepareAudioForInteraction();
     if (roomMode === "shared") {
       const requestId = crypto.randomUUID();
-      pendingEdits.set(requestId, window.setTimeout(() => {
+      const expectedBlock = getBlock(x, y, z);
+      const edit = {
+        requestId, x, y, z, block, orientation, expectedBlock,
+        ...(block === 6 && expectedBlock === 16
+          ? { expectedOrientation: worldModel.getOrientation(x, y, z) } : {}),
+      };
+      const previousChanges = changes.map((change) => ({
+        x: change.x,
+        y: change.y,
+        z: change.z,
+        block: getBlock(change.x, change.y, change.z),
+        orientation: worldModel.getOrientation(change.x, change.y, change.z),
+      }));
+      const pending = { edit, changes, previousChanges, optimisticApplied: true, timer: 0 };
+      pendingEdits.set(requestId, pending);
+      applyWorldChanges(changes);
+      pending.timer = window.setTimeout(() => {
         message.textContent = "建築の応答を確認できません。再同期します";
         requestWorldSnapshot();
-      }, 5000));
+      }, 5000);
       message.textContent = "建築の変更を送信中";
       sendCurrentPlayerState();
-      emitWorldEvent("send-block-edit", {
-        requestId, x, y, z, block, orientation, expectedBlock: getBlock(x, y, z),
-        ...(block === 6 && getBlock(x, y, z) === 16
-          ? { expectedOrientation: worldModel.getOrientation(x, y, z) } : {}),
-      });
+      emitWorldEvent("send-block-edit", edit);
       return true;
     }
     for (const change of changes) setBlock(change.x, change.y, change.z, change.block, change.orientation);
@@ -810,33 +870,67 @@
     }
     try {
       const saved = localStorage.getItem(SAVE_KEY);
+      let savedPosition = null;
+      try {
+        savedPosition = JSON.parse(localStorage.getItem(SAVE_POSITION_KEY));
+      } catch (error) {
+        console.warn("Player position could not be loaded from this browser.", error);
+      }
       if (saved) {
         const data = JSON.parse(saved);
         if (Number.isFinite(data.x) && Number.isFinite(data.z) && loadWorld(data.world)) {
           const { width, depth } = worldModel.dimensions;
-          player.x = Math.max(1, Math.min(width - 1, data.x));
-          player.z = Math.max(1, Math.min(depth - 1, data.z));
-          player.y = worldModel.findSurface(player.x, player.z);
-          if (Number.isFinite(data.yaw)) player.yaw = data.yaw;
-          if (!collidesAt(player.x, player.y, player.z)) return;
+          const hasNewerPosition = savedPosition && savedPosition.width === width && savedPosition.depth === depth
+            && Number.isFinite(savedPosition.savedAt) && savedPosition.savedAt > (data.savedAt || 0);
+          if (restoreSavedPlayerPosition(hasNewerPosition ? savedPosition : data)) return;
         } else {
           throw new Error("Saved world dimensions or block data are invalid.");
         }
       }
+      if (savedPosition && savedPosition.width === worldModel.dimensions.width
+        && savedPosition.depth === worldModel.dimensions.depth
+        && restoreSavedPlayerPosition(savedPosition)) return;
     } catch (error) {
       console.warn("Saved world could not be loaded; starting a new world.", error);
     }
     moveToSafeSpawn();
   }
 
-  function saveGame() {
+  function restoreSavedPlayerPosition(position) {
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) return false;
+    const { width, depth } = worldModel.dimensions;
+    player.x = Math.max(1, Math.min(width - 1, position.x));
+    player.z = Math.max(1, Math.min(depth - 1, position.z));
+    player.y = worldModel.findSurface(player.x, player.z);
+    if (Number.isFinite(position.yaw)) player.yaw = position.yaw;
+    return !collidesAt(player.x, player.y, player.z);
+  }
+
+  function saveGame(immediate = false) {
+    if (bossTest || roomMode !== "solo") return;
+    window.clearTimeout(saveDebounceTimer);
+    if (!immediate) {
+      if (!saveMaxTimer) saveMaxTimer = window.setTimeout(saveGameNow, SAVE_MAX_WAIT_MS);
+      saveDebounceTimer = window.setTimeout(saveGameNow, SAVE_DEBOUNCE_MS);
+      return;
+    }
+    saveGameNow();
+  }
+
+  function saveGameNow() {
+    window.clearTimeout(saveDebounceTimer);
+    window.clearTimeout(saveMaxTimer);
+    saveDebounceTimer = 0;
+    saveMaxTimer = 0;
     if (bossTest || roomMode !== "solo") return;
     try {
+      const savedAt = Date.now();
       localStorage.setItem(SAVE_KEY, JSON.stringify({
         world: worldModel.serialize(),
         x: player.x,
         z: player.z,
         yaw: player.yaw,
+        savedAt,
       }));
       saveState.textContent = "このブラウザーに自動保存";
     } catch (error) {
@@ -844,6 +938,21 @@
       saveState.textContent = "保存できませんでした";
     }
   }
+
+  function savePlayerPosition(savedAt = Date.now()) {
+    try {
+      if (bossTest || roomMode !== "solo") return;
+      const { width, depth } = worldModel.dimensions;
+      localStorage.setItem(SAVE_POSITION_KEY, JSON.stringify({
+        width, depth, x: player.x, z: player.z, yaw: player.yaw, savedAt,
+      }));
+    } catch (error) {
+      console.error("Player position could not be saved to this browser.", error);
+      saveState.textContent = "保存できませんでした";
+    }
+  }
+
+  window.addEventListener("pagehide", saveGameNow);
 
   function rebuildWorldMesh() {
     transparentMeshDirty = true;
@@ -2204,6 +2313,7 @@
     window.addEventListener("moneycraft:edit-rejected", receiveEditRejected);
     window.addEventListener("moneycraft:world-send-failed", () => {
       stopBlockAction();
+      rollbackPendingEdits();
       clearPendingEdits();
       message.textContent = "共有ワールドの通信に失敗しました。再参加してください";
     });
@@ -2651,7 +2761,7 @@
     player.yaw = 0;
     player.pitch = -0.12;
     rebuildWorldMesh();
-    saveGame();
+    saveGame(true);
     message.textContent = "新しいワールドを作りました";
   });
 
@@ -2687,7 +2797,7 @@
     }
     saveTimer += dt;
     if (saveTimer >= 5) {
-      saveGame();
+      savePlayerPosition();
       saveTimer = 0;
     }
     render();

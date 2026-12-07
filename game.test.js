@@ -11,7 +11,7 @@ function createGame({
   legacySave = false, roomOptions = { width: 40, depth: 40, height: 20 },
   fullscreen = "unsupported", touchDevice = false, audioAvailable = true, audioSettings = null,
   recordUvs = false, recordGeometry = false, recordRendering = false, soloWorld = null,
-  selectionSettings = null, selectionReadFailure = false, selectionWriteFailure = false,
+  positionSettings = null, selectionSettings = null, selectionReadFailure = false, selectionWriteFailure = false,
   expectedInitializationErrors = 0, bossTest = false,
 } = {}) {
   const uploads = [];
@@ -164,6 +164,7 @@ function createGame({
     matchMedia: (query) => ({ matches: touchDevice && query === "(any-pointer: coarse)" }),
   });
   const saved = new Map();
+  if (positionSettings !== null) saved.set("moneycraft-3d-player-position-v1", JSON.stringify(positionSettings));
   if (selectionSettings !== null) saved.set("moneycraft-block-selection-v1",
     typeof selectionSettings === "string" ? selectionSettings : JSON.stringify(selectionSettings));
   if (audioSettings) saved.set("moneycraft-audio-settings-v1", JSON.stringify(audioSettings));
@@ -384,6 +385,30 @@ test("boss test area reports stomp warnings, hits and dodges without applying da
   dodgedGame.bossTarget.x = 35;
   dodgedGame.frame(60);
   assert.match(dodgedGame.elements.get("#game-message").textContent, /回避/);
+});
+
+test("periodic player saves do not reserialize the saved world", () => {
+  const game = createGame({ legacySave: true });
+  const savedWorld = game.saved.get("moneycraft-3d-world-v2");
+
+  game.frame(160);
+
+  assert.equal(game.saved.get("moneycraft-3d-world-v2"), savedWorld);
+  const savedPosition = JSON.parse(game.saved.get("moneycraft-3d-player-position-v1"));
+  assert.deepEqual([savedPosition.width, savedPosition.depth, savedPosition.x, savedPosition.z, savedPosition.yaw],
+    [40, 40, 20.5, 20.5, 0]);
+  assert.ok(Number.isFinite(savedPosition.savedAt));
+});
+
+test("position-only saves restore movement when no world edits were saved", () => {
+  const game = createGame({ positionSettings: {
+    width: 128, depth: 128, x: 64.5, z: 64.5, yaw: 0.6, savedAt: Date.now(),
+  } });
+  input(game.window, "keydown", { code: "KeyI" });
+  game.frame(4);
+
+  assert.match(game.elements.get("#debug-indicator").textContent, /X 64\.500/);
+  assert.match(game.elements.get("#debug-indicator").textContent, /Z 64\.500/);
 });
 
 function input(target, type, properties = {}) {
@@ -1821,7 +1846,7 @@ test("slabs select upper or lower placement from side height and face normal", (
   }
 });
 
-test("slabs merge in the targeted or neighboring half-cell and wait for shared confirmation", () => {
+test("slabs merge in the targeted or neighboring half-cell and reconcile with shared confirmation", () => {
   for (const shared of [false, true]) {
     for (const [orientation, pitch, y, neighbor] of [[0, -0.5, 1, false], [20, 0.4, 3, false],
       [20, -0.15, 2, true], [0, 0.15, 2, true]]) {
@@ -1845,12 +1870,14 @@ test("slabs merge in the targeted or neighboring half-cell and wait for shared c
         assert.ok(edit, `no merge for ${orientation}/${pitch}`);
         assert.deepEqual([edit.x, edit.y, edit.z, edit.block, edit.expectedBlock, edit.expectedOrientation],
           [20, y, z, 6, 16, orientation]);
-        assert.equal(game.model.getBlock(20, y, z), 16);
+        assert.equal(game.model.getBlock(20, y, z), 6);
+        assert.equal(game.model.getOrientation(20, y, z), 0);
         game.emit("block-changed", { ...edit, revision: 1, playerId: "self" });
       }
       assert.equal(game.model.getBlock(20, y, z), 6);
       assert.equal(game.model.getOrientation(20, y, z), 0);
       if (!shared) {
+        assert.equal(game.runTimeout(300), true);
         const saved = JSON.parse(game.saved.get("moneycraft-3d-world-v2"));
         assert.equal(saved.world.blocks[index], 6);
       }
@@ -1966,6 +1993,7 @@ test("stair placement follows horizontal facing in shared edits and solo saves",
         game.change(1, edit.x, edit.y, edit.z, 17, 0, edit.requestId, edit.orientation);
         assert.equal(game.model.getOrientation(edit.x, edit.y, edit.z), expected);
       } else {
+        assert.equal(game.runTimeout(300), true);
         const saved = JSON.parse(game.saved.get("moneycraft-3d-world-v2"));
         const index = saved.world.blocks.findIndex((block) => block === 17);
         assert.ok(index >= 0);
@@ -2001,10 +2029,11 @@ test("stairs select upright or inverted placement from hit face and height in al
           assert.ok(edit, `no stair for ${yaw}/${pitch}`);
           assert.equal(edit.block, 17);
           assert.equal(edit.orientation, expected);
-          assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
+          assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 17);
           game.change(1, edit.x, edit.y, edit.z, 17, 0, edit.requestId, edit.orientation);
           assert.equal(game.model.getOrientation(edit.x, edit.y, edit.z), expected);
         } else {
+          assert.equal(game.runTimeout(300), true);
           const saved = JSON.parse(game.saved.get("moneycraft-3d-world-v2"));
           const index = saved.world.blocks.findIndex((block) => block === 17);
           assert.ok(index >= 0, `no solo stair for ${yaw}/${pitch}`);
@@ -2343,6 +2372,7 @@ test("solo and shared placement allows an inverted outer corner whose missing qu
     assert.equal(game.model.getBlock(20, 3, 20), 17);
     assert.match(game.model.getStairShape(20, 3, 20), /^outer/);
     if (!shared) {
+      assert.equal(game.runTimeout(300), true);
       const saved = JSON.parse(game.saved.get("moneycraft-3d-world-v2"));
       assert.equal(saved.world.blocks[(3 * 40 + 20) * 40 + 20], 17);
     }
@@ -2579,10 +2609,11 @@ test("colored walls and slabs can be placed through touch controls in solo saves
       if (shared) {
         assert.ok(edit);
         assert.equal(edit.block, id);
-        assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
-        game.change(1, edit.x, edit.y, edit.z, id, 0, edit.requestId);
+        assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), id);
+        game.change(1, edit.x, edit.y, edit.z, id, 0, edit.requestId, edit.orientation);
         assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), id);
       } else {
+        assert.equal(game.runTimeout(300), true);
         const saved = JSON.parse(game.saved.get("moneycraft-3d-world-v2"));
         assert.equal(saved.world.blocks.filter((block) => block === id).length, 1);
         const restored = game.worldApi.createModel(saved.world);
@@ -2881,7 +2912,7 @@ test("shared beds appear and disappear as one revision and furniture can be sele
   assert.equal(game.model.getBlock(24, 2, 25), 0);
 });
 
-test("placing a bed through the controls uses two cells and waits for shared confirmation", () => {
+test("placing a bed through the controls updates both cells before shared confirmation", () => {
   for (const shared of [false, true]) {
     const seed = createGame();
     const game = shared ? seed : createGame({ soloWorld: seed.roomWorld });
@@ -2895,9 +2926,11 @@ test("placing a bed through the controls uses two cells and waits for shared con
     input(game.elements.get("#touch-place"), "pointerup", { pointerId: 90 });
     if (shared) {
       assert.equal(edit.block, 26);
-      assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
+      assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 26);
+      assert.equal(game.model.serialize().blocks.filter((block) => block === 26).length, 2);
       game.change(1, edit.x, edit.y, edit.z, edit.block, 0, edit.requestId, edit.orientation);
     }
+    if (!shared) assert.equal(game.runTimeout(300), true);
     const saved = shared ? game.model.serialize() : JSON.parse(game.saved.get("moneycraft-3d-world-v2")).world;
     assert.equal(saved.blocks.filter((block) => block === 26).length, 2);
   }
@@ -3035,7 +3068,7 @@ test("missing revisions trigger one snapshot request and block edits until resyn
   game.emit("room-left", {});
 });
 
-test("mining waits for server confirmation and rejected edits do not mutate blocks", () => {
+test("shared edits appear immediately and rejected edits roll back", () => {
   const game = createGame();
   game.join();
   let edit;
@@ -3049,7 +3082,7 @@ test("mining waits for server confirmation and rejected edits do not mutate bloc
   assert.ok(edit);
   assert.equal(edit.block, 0);
   assert.equal(edit.expectedBlock, 3);
-  assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 3);
+  assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
   game.emit("edit-rejected", { requestId: edit.requestId, code: "out_of_reach" });
   assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 3);
   assert.equal(game.timers.size, 0);
@@ -3059,6 +3092,34 @@ test("mining waits for server confirmation and rejected edits do not mutate bloc
   assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
   assert.equal(game.timers.size, 0);
   game.emit("room-left", {});
+});
+
+test("optimistic edits roll back on send failure and revision resynchronization", () => {
+  for (const failure of ["world-send-failed", "revision-gap"]) {
+    const game = createGame();
+    game.join();
+    let edit;
+    let snapshotRequests = 0;
+    game.window.addEventListener("moneycraft:send-block-edit", (event) => { edit = event.detail; });
+    game.window.addEventListener("moneycraft:request-world", () => { snapshotRequests += 1; });
+    game.document.pointerLockElement = game.elements.get("#game");
+    input(game.window, "mousemove", { movementX: 0, movementY: 300 });
+    input(game.elements.get("#touch-mine"), "pointerdown", { pointerId: 3, pointerType: "touch" });
+    input(game.elements.get("#touch-mine"), "pointerup", { pointerId: 3 });
+    assert.ok(edit);
+    assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 0);
+
+    if (failure === "revision-gap") {
+      game.emit("block-changed", { ...edit, revision: 2, playerId: "self" });
+      assert.equal(snapshotRequests, 1);
+      assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 3);
+      game.emit("world-snapshot", { world: game.roomWorld, revision: 1 });
+    } else {
+      game.emit("world-send-failed", {});
+      assert.equal(game.model.getBlock(edit.x, edit.y, edit.z), 3);
+    }
+    game.emit("room-left", {});
+  }
 });
 
 test("shared log edits preserve their orientation until the server confirms the change", () => {
@@ -3089,6 +3150,8 @@ test("placing a log against a side face chooses the horizontal axis from the ray
   assert.deepEqual([edits[0].x, edits[0].y, edits[0].z], [20, 2, 19]);
   assert.deepEqual(Array.from(game.worldApi.createModel(world)
     .getOrientationAxes(edits[0].orientation).y), [0, 0, 1]);
+  assert.equal(game.model.getBlock(20, 2, 19), 4);
+  assert.equal(game.model.getOrientation(20, 2, 19), edits[0].orientation);
   game.change(1, edits[0].x, edits[0].y, edits[0].z, 4, 0, edits[0].requestId, edits[0].orientation);
   assert.equal(game.model.getOrientation(20, 2, 19), edits[0].orientation);
   game.emit("room-left", {});

@@ -83,6 +83,8 @@ export class Room {
   constructor(ctx) {
     this.ctx = ctx;
     this.operationQueue = Promise.resolve();
+    this.worldModel = null;
+    this.worldRevision = null;
   }
 
   fetch(request) {
@@ -616,6 +618,14 @@ export class Room {
       return jsonResponse({ error: "room_full" }, 409);
     }
     const snapshot = await this.getWorldSnapshot(room.worldSeed);
+    if (!this.worldModel || this.worldRevision !== snapshot.revision) {
+      const model = globalThis.MoneycraftWorld.createModel({
+        width: snapshot.world.width, depth: snapshot.world.depth, height: snapshot.world.height, seed: room.worldSeed,
+      });
+      if (!model.load(snapshot.world)) throw new Error("Stored room world is invalid.");
+      this.worldModel = model;
+      this.worldRevision = snapshot.revision;
+    }
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -738,6 +748,61 @@ export class Room {
     const previous = await this.ctx.storage.get("world");
     await this.ctx.storage.transaction((transaction) =>
       this.writeWorldSnapshot(transaction, snapshot, previous?.storageVersion === 2 ? editedIndices : null));
+    this.worldModel = null;
+    this.worldRevision = null;
+  }
+
+  async saveWorldEdits(revision, changes, model) {
+    const current = await this.ctx.storage.get("world");
+    if (!current) throw new Error("Stored room world metadata is missing.");
+    if (current.storageVersion !== 2) {
+      await this.saveWorldSnapshot({ world: model.serialize(), revision });
+      this.worldModel = model;
+      this.worldRevision = revision;
+      return;
+    }
+    if (current.revision + 1 !== revision) throw new Error("Stored room world revision changed during an edit.");
+
+    const { width, depth } = current.world;
+    const partIndices = new Set(changes.map((change) =>
+      Math.floor(((change.y * depth + change.z) * width + change.x) / WORLD_PART_SIZE)));
+    await this.ctx.storage.transaction(async (transaction) => {
+      const metadata = await transaction.get("world");
+      if (metadata?.storageVersion !== 2 || metadata.revision + 1 !== revision) {
+        throw new Error("Stored room world revision changed during an edit.");
+      }
+
+      const parts = new Map();
+      for (const index of partIndices) {
+        const [storedBlocks, storedOrientations] = await Promise.all([
+          transaction.get(`world-part-${index}`),
+          transaction.get(`world-orientation-part-${index}`),
+        ]);
+        if (!(storedBlocks instanceof Uint8Array) || !(storedOrientations instanceof Uint8Array)) {
+          throw new Error("Stored room world part is missing or invalid.");
+        }
+        parts.set(index, {
+          blocks: new Uint8Array(storedBlocks),
+          orientations: new Uint8Array(storedOrientations),
+        });
+      }
+
+      for (const change of changes) {
+        const offset = (change.y * depth + change.z) * width + change.x;
+        const index = Math.floor(offset / WORLD_PART_SIZE);
+        const part = parts.get(index);
+        const partOffset = offset % WORLD_PART_SIZE;
+        if (!part || partOffset >= part.blocks.length) throw new Error("Stored room world part is invalid.");
+        part.blocks[partOffset] = change.block;
+        part.orientations[partOffset] = change.block === 0 ? 0 : change.orientation;
+      }
+
+      for (const [index, part] of parts) {
+        await transaction.put(`world-part-${index}`, part.blocks);
+        await transaction.put(`world-orientation-part-${index}`, part.orientations);
+      }
+      await transaction.put("world", { ...metadata, revision });
+    });
   }
 
   createDisplayName(sockets) {
@@ -920,12 +985,17 @@ export class Room {
       edit.z + 0.5 - state.z) > BLOCK_REACH + Math.sqrt(3) / 2) return reject("out_of_reach");
     const room = await this.ctx.storage.get("room");
     if (!room) return reject("room_closed");
-    const snapshot = await this.getWorldSnapshot(room.worldSeed);
-    this.worldModel ??= globalThis.MoneycraftWorld.createModel({
-      width: snapshot.world.width, depth: snapshot.world.depth, height: snapshot.world.height, seed: room.worldSeed,
-    });
+    const storedWorld = await this.ctx.storage.get("world");
+    if (!storedWorld) return reject("room_closed");
+    if (!this.worldModel || this.worldRevision !== storedWorld.revision) {
+      const snapshot = await this.getWorldSnapshot(room.worldSeed);
+      this.worldModel = globalThis.MoneycraftWorld.createModel({
+        width: snapshot.world.width, depth: snapshot.world.depth, height: snapshot.world.height, seed: room.worldSeed,
+      });
+      if (!this.worldModel.load(snapshot.world)) throw new Error("Stored room world is invalid.");
+      this.worldRevision = snapshot.revision;
+    }
     const model = this.worldModel;
-    if (!model.load(snapshot.world)) throw new Error("Stored room world is invalid.");
     if (model.getBlock(edit.x, edit.y, edit.z) !== edit.expectedBlock) return reject("edit_conflict");
     if (edit.block === 6 && edit.expectedBlock === 16
       && model.getOrientation(edit.x, edit.y, edit.z) !== edit.expectedOrientation) return reject("edit_conflict");
@@ -937,15 +1007,20 @@ export class Room {
       && changes.some((change) => model.editIntersectsBox(change,
         [other.x - 0.28, other.y, other.z - 0.28],
         [other.x + 0.28, other.y + 1.7, other.z + 0.28])))) return reject("player_in_block");
-    for (const change of changes) {
-      if (!model.setBlock(change.x, change.y, change.z, change.block, change.orientation)) {
-        throw new Error("Validated edit could not be applied.");
+    const revision = this.worldRevision + 1;
+    try {
+      for (const change of changes) {
+        if (!model.setBlock(change.x, change.y, change.z, change.block, change.orientation)) {
+          throw new Error("Validated edit could not be applied.");
+        }
       }
+      await this.saveWorldEdits(revision, changes, model);
+    } catch (error) {
+      this.worldModel = null;
+      this.worldRevision = null;
+      throw error;
     }
-    const revision = snapshot.revision + 1;
-    const editedIndices = changes.map((change) =>
-      (change.y * snapshot.world.depth + change.z) * snapshot.world.width + change.x);
-    await this.saveWorldSnapshot({ world: model.serialize(), revision }, editedIndices);
+    this.worldRevision = revision;
     this.broadcast({
       v: PROTOCOL_VERSION, type: "block-changed",
       payload: { ...edit, revision, playerId: player.id },

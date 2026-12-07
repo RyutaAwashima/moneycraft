@@ -1037,6 +1037,25 @@ test("large-room edge edits persist only the changed part and metadata", async (
   assert.equal(restored.world.terrain, "rugged-hills");
 });
 
+test("repeated edits reuse the loaded world and read only their changed storage part", async () => {
+  const { ctx, room } = await setupRoom();
+  const socket = addPlayer(ctx);
+  await send(room, socket, "block-edit", placement);
+  const get = ctx.storage.get.bind(ctx.storage);
+  const partReads = [];
+  ctx.storage.get = async (key) => {
+    if (key.startsWith("world-part-") || key.startsWith("world-orientation-part-")) partReads.push(key);
+    return get(key);
+  };
+
+  await send(room, socket, "block-edit", { ...placement, requestId: "edit-2", x: 13 });
+
+  assert.equal(socket.messages.at(-1).type, "block-changed");
+  assert.deepEqual(new Set(partReads), new Set(["world-part-32", "world-orientation-part-32"]));
+  assert.equal(partReads.length, 2);
+  assert.equal((await new Room(ctx).getWorldSnapshot(123)).revision, 2);
+});
+
 test("part and revision writes roll back together on storage failure", async () => {
   const { ctx, room } = await setupRoom();
   const before = await room.getWorldSnapshot(123);
